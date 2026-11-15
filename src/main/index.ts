@@ -167,6 +167,11 @@ app.whenReady().then(async () => {
     notifier.check()
     return hub.getState()
   })
+  ipcMain.handle('hub:loginLmsWithCredentials', async (_e, username: string, password: string) => {
+    await hub.loginLmsWithCredentials(username, password)
+    notifier.check()
+    return hub.getState()
+  })
   ipcMain.handle('hub:disconnect', async (_e, id: SourceId) => {
     await hub.disconnect(id)
     return hub.getState()

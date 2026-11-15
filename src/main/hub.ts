@@ -21,6 +21,7 @@ export interface DataSource {
   label: string
   isConnected(): boolean
   connect?(): Promise<boolean>
+  loginWithCredentials?(username: string, password: string): Promise<string>
   disconnect?(): Promise<void>
   hasCalendarLink?(): boolean
   setCalendarLink?(url: string): void
@@ -147,9 +148,28 @@ export class Hub {
     const ok = await src.connect()
     if (ok) {
       await this.syncSource(src)
+      this.autoRemoveSampleIfRealCourses()
       this.store.save()
     }
     return ok
+  }
+
+  async loginLmsWithCredentials(username: string, password: string): Promise<void> {
+    const src = this.getSource('lms')
+    if (!src?.loginWithCredentials) throw new Error('LMS login not supported')
+    await src.loginWithCredentials(username, password)
+    await this.syncSource(src)
+    this.autoRemoveSampleIfRealCourses()
+    this.store.save()
+  }
+
+  private autoRemoveSampleIfRealCourses(): void {
+    if (!this.store.state.usingSampleData) return
+    const lmsCourses = this.store.state.data.lms?.courses?.length ?? 0
+    const piazzaCourses = this.store.state.data.piazza?.courses?.length ?? 0
+    if (lmsCourses + piazzaCourses > 0) {
+      this.clearSampleData()
+    }
   }
 
   async disconnect(id: SourceId): Promise<void> {

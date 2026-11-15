@@ -25,6 +25,7 @@ interface HubContextValue {
   clearSampleData(): void
   loadSampleData(): void
   connect(id: SourceId): Promise<void>
+  loginLmsWithCredentials(username: string, password: string): Promise<void>
   disconnect(id: SourceId): Promise<void>
   setLmsCalendarLink(url: string): Promise<void>
   course(id?: string): Course | undefined
@@ -99,6 +100,9 @@ export function HubProvider({ children }: { children: ReactNode }) {
       loadSampleData: () => window.hub.loadSampleData().then(setState),
       connect: async (id) => {
         setState(await window.hub.connect(id))
+      },
+      loginLmsWithCredentials: async (username, password) => {
+        setState(await window.hub.loginLmsWithCredentials(username, password))
       },
       disconnect: async (id) => {
         setState(await window.hub.disconnect(id))

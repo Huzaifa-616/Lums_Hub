@@ -1,11 +1,45 @@
 import { BrowserWindow, session, type Session } from 'electron'
 import type { Course, ItemType } from '../../shared/types'
 
-/** A function that returns true once the user is signed in. */
-export type AuthCheck = () => Promise<boolean>
+/** A function that returns true once the user is signed in. Receives the sign-in window so it can inspect the live page too. */
+export type AuthCheck = (win?: BrowserWindow) => Promise<boolean>
 
 export function partition(id: string): Session {
   return session.fromPartition(`persist:${id}`)
+}
+
+/**
+ * Promote session-only cookies (no expirationDate) to persistent 30-day cookies
+ * in the sandboxed partition, so restarting LUMS Hub does not log you out of Sakai/Piazza.
+ */
+export async function persistSessionCookies(ses: Session, domainSubstring: string): Promise<void> {
+  try {
+    const cookies = await ses.cookies.get({})
+    const exp = Math.floor(Date.now() / 1000) + 30 * 24 * 3600
+    for (const c of cookies) {
+      if (!c.domain || !c.domain.includes(domainSubstring)) continue
+      if (c.session || !c.expirationDate) {
+        const host = c.domain.replace(/^\./, '')
+        const url = `http${c.secure ? 's' : ''}://${host}${c.path || '/'}`
+        await ses.cookies
+          .set({
+            url,
+            name: c.name,
+            value: c.value,
+            domain: c.hostOnly ? undefined : c.domain,
+            path: c.path,
+            secure: c.secure,
+            httpOnly: c.httpOnly,
+            sameSite: c.sameSite,
+            expirationDate: exp
+          })
+          .catch(() => undefined)
+      }
+    }
+    await ses.cookies.flushStore().catch(() => undefined)
+  } catch {
+    /* ignore */
+  }
 }
 
 /**
@@ -22,7 +56,7 @@ export function openSignInWindow(opts: {
 }): Promise<boolean> {
   return new Promise((resolve) => {
     const win = new BrowserWindow({
-      width: 1000,
+      width: 1020,
       height: 760,
       title: opts.title,
       parent: opts.parent ?? undefined,
@@ -30,7 +64,8 @@ export function openSignInWindow(opts: {
       webPreferences: { partition: `persist:${opts.partitionId}`, contextIsolation: true, nodeIntegration: false }
     })
     let done = false
-    const finish = (ok: boolean) => {
+    let checking = false
+    const finish = async (ok: boolean) => {
       if (done) return
       done = true
       clearInterval(timer)
@@ -38,21 +73,35 @@ export function openSignInWindow(opts: {
       resolve(ok)
     }
     const tryCheck = async () => {
+      if (done || checking || win.isDestroyed()) return
+      checking = true
       try {
-        if (await opts.check()) finish(true)
+        if (await opts.check(win)) await finish(true)
       } catch {
         /* not yet */
+      } finally {
+        checking = false
       }
     }
-    const timer = setInterval(tryCheck, 2000)
+    const timer = setInterval(tryCheck, 1500)
     win.webContents.on('did-navigate', tryCheck)
     win.webContents.on('did-navigate-in-page', tryCheck)
+    win.webContents.on('did-finish-load', tryCheck)
     // SSO pages sometimes open pop-ups; keep them in the same signed-in session
     win.webContents.setWindowOpenHandler(() => ({
       action: 'allow',
       overrideBrowserWindowOptions: { webPreferences: { partition: `persist:${opts.partitionId}` } }
     }))
-    win.on('closed', () => finish(false))
+    win.on('closed', async () => {
+      if (done) return
+      // Even if the user closed the window manually right after logging in, check if they're actually signed in!
+      try {
+        const ok = await opts.check()
+        await finish(ok)
+      } catch {
+        await finish(false)
+      }
+    })
     win.loadURL(opts.url)
   })
 }
@@ -78,7 +127,7 @@ export function silentSignIn(opts: { partitionId: string; url: string; check: Au
     }
     const timer = setInterval(async () => {
       try {
-        if (await opts.check()) finish(true)
+        if (await opts.check(win)) finish(true)
       } catch {
         /* keep waiting */
       }
@@ -117,6 +166,7 @@ export function colorFor(key: string): string {
 export function parseCourseCode(text: string): { code: string; key: string } | null {
   const m = text.toUpperCase().match(/\b([A-Z]{2,5})\s*[-_ ]?\s*(\d{3,4}[A-Z]?)\b/)
   if (!m) return null
+  if (/^(FALL|SPRG|SUMM|WINT|YEAR|TERM|SECT|ROOM|WEEK|PART|PAGE|HTTP)$/.test(m[1])) return null
   return { code: `${m[1]} ${m[2]}`, key: `${m[1]}${m[2]}` }
 }
 

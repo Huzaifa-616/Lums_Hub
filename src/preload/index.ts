@@ -14,6 +14,7 @@ const api: HubApi = {
   openExternal: (url) => ipcRenderer.invoke('hub:openExternal', url),
   testNotification: () => ipcRenderer.invoke('hub:testNotification'),
   connect: (id) => ipcRenderer.invoke('hub:connect', id),
+  loginLmsWithCredentials: (username, password) => ipcRenderer.invoke('hub:loginLmsWithCredentials', username, password),
   disconnect: (id) => ipcRenderer.invoke('hub:disconnect', id),
   setLmsCalendarLink: (url) => ipcRenderer.invoke('hub:setLmsCalendarLink', url),
   onStateChanged: (cb) => {

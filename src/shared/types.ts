@@ -195,6 +195,7 @@ export interface HubApi {
   openExternal(url: string): Promise<void>
   testNotification(): Promise<void>
   connect(id: SourceId): Promise<AppState>
+  loginLmsWithCredentials(username: string, password: string): Promise<AppState>
   disconnect(id: SourceId): Promise<AppState>
   setLmsCalendarLink(url: string): Promise<AppState>
   onStateChanged(cb: (state: AppState) => void): () => void

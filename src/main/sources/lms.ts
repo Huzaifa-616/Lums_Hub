@@ -11,6 +11,7 @@ import {
   openSignInWindow,
   parseCourseCode,
   partition,
+  persistSessionCookies,
   shortHash,
   silentSignIn,
   stripHtml,
@@ -26,6 +27,7 @@ import { icsToItems, parseIcs } from './ics'
 const BASE = 'https://lms.lums.edu.pk'
 const PARTITION = 'lms'
 const SECRET_ICS = 'lms.icsUrl'
+const SECRET_CREDS = 'lms.creds'
 
 type Any = Record<string, any>
 
@@ -58,14 +60,84 @@ export class LmsSource implements DataSource {
   }
 
   /** Who is signed in to LMS right now (null if nobody). */
-  private async whoAmI(): Promise<string | null> {
-    const s = await getJson<Any>(this.ses, `${BASE}/direct/session/current.json`)
-    const id = s?.userId ?? s?.userEid
-    if (!id || id === 'anonymous') return null
-    return (s.userDisplayName as string) || (s.userEid as string) || String(id)
+  private async whoAmI(win?: BrowserWindow): Promise<string | null> {
+    // 1. Check via ses.fetch on /direct/session/current.json
+    try {
+      const s = await getJson<Any>(this.ses, `${BASE}/direct/session/current.json`)
+      const id = s?.userId ?? s?.userEid
+      if (id && id !== 'anonymous') {
+        return (s.userDisplayName as string) || (s.userEid as string) || String(id)
+      }
+    } catch {
+      /* continue */
+    }
+    // 2. Fallback: check /direct/user/current.json
+    try {
+      const u = await getJson<Any>(this.ses, `${BASE}/direct/user/current.json`)
+      const id = u?.id || u?.eid
+      if (id && id !== 'anonymous') {
+        return (u.displayName as string) || (u.eid as string) || String(id)
+      }
+    } catch {
+      /* continue */
+    }
+    // 3. Fallback: if a login window is open, inspect its live `window.portal` object
+    if (win && !win.isDestroyed()) {
+      try {
+        const p = await win.webContents.executeJavaScript(
+          `(() => {
+            const p = window.portal;
+            if (p && p.loggedIn && p.user && p.user.id) return p.user.eid || p.user.id;
+            const logout = document.querySelector('#loginLink1[title*="Logout"], a[href*="/portal/logout"]');
+            if (logout) return 'Signed in';
+            return null;
+          })()`
+        )
+        if (p) return String(p)
+      } catch {
+        /* ignore */
+      }
+    }
+    return null
   }
 
-  private check = async () => (await this.whoAmI().catch(() => null)) !== null
+  private check = async (win?: BrowserWindow) => {
+    const who = await this.whoAmI(win)
+    return who !== null
+  }
+
+  /** Log in directly via POST /portal/relogin using encrypted credentials. */
+  async loginWithCredentials(username: string, password: string): Promise<string> {
+    const eid = username.trim()
+    if (!eid || !password) throw new Error('Please enter both your LUMS username and password.')
+    // Clear stale cookies so Sakai issues a fresh session
+    await this.ses.clearStorageData({ storages: ['cookies'] }).catch(() => undefined)
+    // Touch /portal/login first so load-balancer & session cookies are initialized
+    await this.ses.fetch(`${BASE}/portal/login`, { credentials: 'include' }).catch(() => undefined)
+
+    const body = new URLSearchParams({ eid, pw: password, submit: 'Log in' }).toString()
+    await this.ses.fetch(`${BASE}/portal/relogin`, {
+      method: 'POST',
+      credentials: 'include',
+      headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+      body,
+      redirect: 'follow'
+    })
+
+    const who = await this.whoAmI()
+    if (!who) {
+      throw new Error('Invalid LUMS username or password (or LMS rejected the login).')
+    }
+
+    await persistSessionCookies(this.ses, 'lums.edu.pk')
+    this.store.setSecret(SECRET_CREDS, JSON.stringify({ eid, pw: password }))
+    const meta = this.store.meta('lms')
+    meta.connected = true
+    meta.account = who
+    meta.lastError = undefined
+    this.store.save()
+    return who
+  }
 
   async connect(): Promise<boolean> {
     const ok = await openSignInWindow({
@@ -76,9 +148,10 @@ export class LmsSource implements DataSource {
       parent: this.parent()
     })
     if (ok) {
+      await persistSessionCookies(this.ses, 'lums.edu.pk')
       const meta = this.store.meta('lms')
       meta.connected = true
-      meta.account = (await this.whoAmI().catch(() => null)) ?? undefined
+      meta.account = (await this.whoAmI().catch(() => null)) ?? 'Signed in'
       meta.lastError = undefined
       this.store.save()
     }
@@ -91,6 +164,7 @@ export class LmsSource implements DataSource {
     meta.connected = false
     meta.account = undefined
     this.store.setSecret(SECRET_ICS, null)
+    this.store.setSecret(SECRET_CREDS, null)
     this.store.save()
   }
 
@@ -102,6 +176,19 @@ export class LmsSource implements DataSource {
     if (meta.connected) {
       let who = await this.whoAmI().catch(() => null)
       if (!who) {
+        // First try saved encrypted credentials if available
+        const rawCreds = this.store.getSecret(SECRET_CREDS)
+        if (rawCreds) {
+          try {
+            const { eid, pw } = JSON.parse(rawCreds) as { eid: string; pw: string }
+            log('Session expired, re-authenticating with saved login…')
+            who = await this.loginWithCredentials(eid, pw)
+          } catch (e) {
+            log(`Auto re-login failed: ${(e as Error).message}`)
+          }
+        }
+      }
+      if (!who) {
         log('Session expired, trying to sign in again quietly…')
         const renewed = await silentSignIn({ partitionId: PARTITION, url: `${BASE}/portal/login`, check: this.check })
         who = renewed ? await this.whoAmI().catch(() => null) : null
@@ -109,12 +196,13 @@ export class LmsSource implements DataSource {
       if (who) {
         sessionOk = true
         meta.account = who
+        await persistSessionCookies(this.ses, 'lums.edu.pk')
         log(`Signed in as ${who}`)
         await this.syncFromSession(out, prev, log)
       } else {
         log('Not signed in. Click "Sign in" for LMS in Settings.')
         if (!this.hasCalendarLink()) {
-          throw new AuthError('LMS sign-in expired. Open Settings and click "Sign in" again.')
+          throw new AuthError('LMS sign-in expired. Open Settings and sign in to LMS again.')
         }
       }
     }
@@ -139,26 +227,75 @@ export class LmsSource implements DataSource {
     try {
       const res = await getJson<Any>(this.ses, `${BASE}/direct/site.json?_limit=300`)
       const sites: Any[] = res.site_collection ?? []
+      const allCandidateCourses: { siteId: string; course: Course; isCourseType: boolean }[] = []
+
       for (const s of sites) {
         const siteId: string = s.id ?? s.entityId
         const title: string = s.title ?? s.entityTitle ?? ''
-        if (!siteId || siteId.startsWith('~') || !title) continue
-        const isCourse = s.type === 'course' || !!parseCourseCode(title)
-        if (!isCourse) continue
+        if (!siteId || siteId.startsWith('~') || siteId === '!error' || siteId === '!gateway' || !title) continue
+        if (/^(my workspace|home|help|administration)$/i.test(title.trim())) continue
+        const isCourseType =
+          String(s.type ?? '').toLowerCase().includes('course') ||
+          !!parseCourseCode(title) ||
+          !!(s.props && (s.props['term'] || s.props['term_eid']))
         const course = makeCourse(title, `site-${siteId}`, 'lms', {
           url: `${BASE}/portal/site/${siteId}`,
-          instructor: s.contactName || undefined
+          instructor: s.contactName || s.siteOwner?.userDisplayName || undefined
         })
+        allCandidateCourses.push({ siteId, course, isCourseType })
+      }
+
+      // Prefer sites that look like courses; if none matched, include all non-workspace sites so courses are never empty
+      const chosen = allCandidateCourses.some((c) => c.isCourseType)
+        ? allCandidateCourses.filter((c) => c.isCourseType)
+        : allCandidateCourses
+
+      for (const { siteId, course } of chosen) {
         siteToCourse.set(siteId, course)
       }
-      // Keep only the current term if the titles mention terms
+
+      // Fallback: if /direct/site.json returned 0 sites, scrape the portal HTML navigation for /portal/site/<id> links
+      if (siteToCourse.size === 0) {
+        const portalRes = await this.ses.fetch(`${BASE}/portal`, { credentials: 'include' })
+        const html = await portalRes.text()
+        const re = /<a\b[^>]*href=["'](?:https?:\/\/lms\.lums\.edu\.pk)?\/portal\/site\/([^"'/?#]+)["'][^>]*>([\s\S]*?)<\/a>/gi
+        let m: RegExpExecArray | null
+        while ((m = re.exec(html)) !== null) {
+          const [, siteId, inner] = m
+          if (siteId.startsWith('~') || siteId.startsWith('!') || siteToCourse.has(siteId)) continue
+          const title = stripHtml(inner).replace(/\s+/g, ' ').trim()
+          if (!title || /^(home|my workspace|overview|profile)$/i.test(title)) continue
+          siteToCourse.set(
+            siteId,
+            makeCourse(title, `site-${siteId}`, 'lms', {
+              url: `${BASE}/portal/site/${siteId}`
+            })
+          )
+        }
+      }
+
       out.courses = dedupeCourses([...siteToCourse.values()])
       log(`Courses: ${out.courses.length} (from ${sites.length} sites)`)
     } catch (err) {
       log(`Courses: failed (${(err as Error).message})`)
       if (err instanceof AuthError) throw err
     }
-    const courseOf = (siteId?: string) => (siteId ? siteToCourse.get(siteId)?.id : undefined)
+
+    const ensureCourseForSite = (siteId?: string, siteTitle?: string): string | undefined => {
+      if (!siteId || siteId.startsWith('~')) return undefined
+      const existing = siteToCourse.get(siteId)
+      if (existing) return existing.id
+      if (siteTitle) {
+        const c = makeCourse(siteTitle, `site-${siteId}`, 'lms', {
+          url: `${BASE}/portal/site/${siteId}`
+        })
+        siteToCourse.set(siteId, c)
+        if (!out.courses.some((x) => x.id === c.id)) out.courses.push(c)
+        return c.id
+      }
+      return undefined
+    }
+
     const siteUrl = (siteId?: string) => (siteId ? `${BASE}/portal/site/${siteId}` : `${BASE}/portal`)
 
     // 2) Assignments (+ any marks attached to them)
@@ -170,12 +307,13 @@ export class LmsSource implements DataSource {
         const due = toIso(a.dueTime ?? a.dueDate ?? a.dueTimeString ?? a.closeTime)
         if (!due) continue
         const siteId: string | undefined = a.context ?? a.siteId
+        const courseId = ensureCourseForSite(siteId, a.contextName ?? a.siteTitle)
         const subs: Any[] = Array.isArray(a.submissions) ? a.submissions : []
         const mine = subs[0]
         const submitted = subs.some((s) => s.submitted === true || s.userSubmission === true || !!s.dateSubmitted)
         const item: DeadlineItem = {
           id: `lms-a-${a.id}`,
-          courseId: courseOf(siteId),
+          courseId,
           title: a.title ?? 'Assignment',
           type: guessType(a.title ?? ''),
           due,
@@ -192,7 +330,7 @@ export class LmsSource implements DataSource {
           const score = Number(String(grade).replace(/[^\d.]/g, ''))
           out.grades.push({
             id: `lms-ga-${a.id}`,
-            courseId: courseOf(siteId) ?? '',
+            courseId: courseId ?? '',
             title: a.title ?? 'Assignment',
             score: isNaN(score) ? null : score,
             max: max > 0 ? max : 100,
@@ -212,18 +350,19 @@ export class LmsSource implements DataSource {
     try {
       const res = await getJson<Any>(this.ses, `${BASE}/direct/announcement/user.json?n=100&d=90`)
       const list: Any[] = res.announcement_collection ?? []
-      out.announcements = list.map(
-        (a): Announcement => ({
+      out.announcements = list.map((a): Announcement => {
+        const courseId = ensureCourseForSite(a.siteId, a.siteTitle)
+        return {
           id: `lms-an-${a.id ?? a.announcementId ?? shortHash(a.title + a.createdOn)}`,
-          courseId: courseOf(a.siteId),
+          courseId,
           title: a.title ?? '(no title)',
           body: stripHtml(a.body).slice(0, 2000),
           author: a.createdByDisplayName ?? undefined,
           postedAt: toIso(a.createdOn) ?? new Date().toISOString(),
           source: 'lms',
           url: siteUrl(a.siteId)
-        })
-      )
+        }
+      })
       log(`Announcements: ${out.announcements.length}`)
     } catch (err) {
       log(`Announcements: failed (${(err as Error).message})`)

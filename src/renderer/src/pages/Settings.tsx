@@ -55,7 +55,7 @@ const SOURCE_META: Record<string, { icon: ReactNode; desc: string }> = {
 const REMINDER_OPTIONS = [1, 3, 6, 12, 24, 48, 72]
 
 export function SettingsPage() {
-  const { state, updateSettings, clearSampleData, loadSampleData, connect, disconnect, setLmsCalendarLink } = useHub()
+  const { state, updateSettings, clearSampleData, loadSampleData, connect, loginLmsWithCredentials, disconnect, setLmsCalendarLink } = useHub()
   const s = state.settings
   const [name, setName] = useState(s.userName)
   const [tested, setTested] = useState(false)
@@ -63,6 +63,10 @@ export function SettingsPage() {
   const [calInputOpen, setCalInputOpen] = useState(false)
   const [calUrl, setCalUrl] = useState('')
   const [calErr, setCalErr] = useState<string | null>(null)
+  const [lmsLoginOpen, setLmsLoginOpen] = useState(false)
+  const [lmsUser, setLmsUser] = useState('')
+  const [lmsPass, setLmsPass] = useState('')
+  const [lmsErr, setLmsErr] = useState<string | null>(null)
 
   const toggleReminder = (h: number) => {
     const set = new Set(s.notifyHoursBefore)
@@ -98,6 +102,20 @@ export function SettingsPage() {
       setCalUrl('')
     } catch (err) {
       setCalErr(err instanceof Error ? err.message : String(err))
+    } finally {
+      setBusyId(null)
+    }
+  }
+
+  const submitLmsCredentials = async () => {
+    setLmsErr(null)
+    setBusyId('lms')
+    try {
+      await loginLmsWithCredentials(lmsUser, lmsPass)
+      setLmsLoginOpen(false)
+      setLmsPass('')
+    } catch (err) {
+      setLmsErr(err instanceof Error ? err.message : String(err))
     } finally {
       setBusyId(null)
     }
@@ -139,7 +157,42 @@ export function SettingsPage() {
                       </details>
                     )}
                     {src.id === 'lms' && (
-                      <div className="mt-2.5">
+                      <div className="mt-2.5 space-y-2">
+                        {lmsLoginOpen && (
+                          <div className="space-y-2 rounded-lg border border-line bg-panel-2/60 p-3">
+                            <div className="text-xs text-muted">
+                              Sign in with your LUMS ID and password (stored encrypted on this laptop via Windows Credential Protection):
+                            </div>
+                            <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+                              <input
+                                className="selectable h-8 rounded-lg border border-line bg-panel px-2.5 text-xs outline-none focus:border-accent"
+                                placeholder="LUMS ID / Username (e.g. 28100xxx)"
+                                value={lmsUser}
+                                onChange={(e) => setLmsUser(e.target.value)}
+                              />
+                              <input
+                                type="password"
+                                className="selectable h-8 rounded-lg border border-line bg-panel px-2.5 text-xs outline-none focus:border-accent"
+                                placeholder="Password"
+                                value={lmsPass}
+                                onChange={(e) => setLmsPass(e.target.value)}
+                                onKeyDown={(e) => e.key === 'Enter' && submitLmsCredentials()}
+                              />
+                            </div>
+                            <div className="flex flex-wrap items-center gap-2">
+                              <Button size="sm" variant="primary" onClick={submitLmsCredentials} disabled={busy}>
+                                {busy ? 'Signing in…' : 'Sign in & Sync'}
+                              </Button>
+                              <Button size="sm" onClick={() => handleConnect('lms')} disabled={busy}>
+                                Or sign in via browser window
+                              </Button>
+                              <Button size="sm" variant="ghost" onClick={() => setLmsLoginOpen(false)}>
+                                Cancel
+                              </Button>
+                            </div>
+                            {lmsErr && <div className="text-xs text-danger">{lmsErr}</div>}
+                          </div>
+                        )}
                         {!calInputOpen ? (
                           <button
                             onClick={() => setCalInputOpen(true)}
@@ -177,16 +230,25 @@ export function SettingsPage() {
                     {src.canConnect ? (
                       src.connected ? (
                         <>
-                          <Button size="sm" onClick={() => handleConnect(src.id)} disabled={busy}>
-                            {busy ? 'Opening…' : 'Sign in again'}
+                          <Button
+                            size="sm"
+                            onClick={() => (src.id === 'lms' ? setLmsLoginOpen((o) => !o) : handleConnect(src.id))}
+                            disabled={busy}
+                          >
+                            {busy ? 'Syncing…' : 'Sign in again'}
                           </Button>
                           <Button size="sm" variant="danger" onClick={() => handleDisconnect(src.id)} disabled={busy}>
                             Disconnect
                           </Button>
                         </>
                       ) : (
-                        <Button size="sm" variant="primary" onClick={() => handleConnect(src.id)} disabled={busy}>
-                          {busy ? 'Opening…' : 'Sign in'}
+                        <Button
+                          size="sm"
+                          variant="primary"
+                          onClick={() => (src.id === 'lms' ? setLmsLoginOpen((o) => !o) : handleConnect(src.id))}
+                          disabled={busy}
+                        >
+                          {busy ? 'Working…' : 'Sign in'}
                         </Button>
                       )
                     ) : (

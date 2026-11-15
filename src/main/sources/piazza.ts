@@ -8,6 +8,7 @@ import {
   makeCourse,
   openSignInWindow,
   partition,
+  persistSessionCookies,
   silentSignIn,
   stripHtml,
   toIso
@@ -82,6 +83,7 @@ export class PiazzaSource implements DataSource {
       parent: this.parent()
     })
     if (ok) {
+      await persistSessionCookies(this.ses, 'piazza.com')
       const u = await this.getUserStatus()
       const meta = this.store.meta('piazza')
       meta.connected = true
@@ -116,6 +118,7 @@ export class PiazzaSource implements DataSource {
       throw new AuthError('Piazza sign-in expired. Open Settings and click "Sign in" again.')
     }
 
+    await persistSessionCookies(this.ses, 'piazza.com')
     meta.account = (user.name as string) || (user.email as string) || 'Signed in'
     log(`Signed in as ${meta.account}`)
 
