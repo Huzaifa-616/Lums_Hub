@@ -13,6 +13,9 @@ const api: HubApi = {
   loadSampleData: () => ipcRenderer.invoke('hub:loadSampleData'),
   openExternal: (url) => ipcRenderer.invoke('hub:openExternal', url),
   testNotification: () => ipcRenderer.invoke('hub:testNotification'),
+  connect: (id) => ipcRenderer.invoke('hub:connect', id),
+  disconnect: (id) => ipcRenderer.invoke('hub:disconnect', id),
+  setLmsCalendarLink: (url) => ipcRenderer.invoke('hub:setLmsCalendarLink', url),
   onStateChanged: (cb) => {
     const handler = (_e: unknown, state: AppState) => cb(state)
     ipcRenderer.on('state-changed', handler)

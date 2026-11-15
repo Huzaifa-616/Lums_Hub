@@ -1,5 +1,5 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useState, type ReactNode } from 'react'
-import type { AppState, Course, NewTodo, Settings } from '@shared/types'
+import type { AppState, Course, NewTodo, Settings, SourceId } from '@shared/types'
 
 export type Route =
   | '/today'
@@ -24,6 +24,9 @@ interface HubContextValue {
   updateSettings(patch: Partial<Settings>): void
   clearSampleData(): void
   loadSampleData(): void
+  connect(id: SourceId): Promise<void>
+  disconnect(id: SourceId): Promise<void>
+  setLmsCalendarLink(url: string): Promise<void>
   course(id?: string): Course | undefined
   isDark: boolean
 }
@@ -94,6 +97,15 @@ export function HubProvider({ children }: { children: ReactNode }) {
       updateSettings: (patch) => window.hub.updateSettings(patch).then(setState),
       clearSampleData: () => window.hub.clearSampleData().then(setState),
       loadSampleData: () => window.hub.loadSampleData().then(setState),
+      connect: async (id) => {
+        setState(await window.hub.connect(id))
+      },
+      disconnect: async (id) => {
+        setState(await window.hub.disconnect(id))
+      },
+      setLmsCalendarLink: async (url) => {
+        setState(await window.hub.setLmsCalendarLink(url))
+      },
       course: (id) => (id ? courseMap.get(id) : undefined),
       isDark
     }

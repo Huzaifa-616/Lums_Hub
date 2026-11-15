@@ -1,5 +1,20 @@
 import { useState, type ReactNode } from 'react'
-import { BellRing, BookOpen, Database, Hash, Mail, Monitor, Moon, Palette, Plug, School, Sun, User } from 'lucide-react'
+import {
+  BellRing,
+  BookOpen,
+  Calendar,
+  Database,
+  Hash,
+  Mail,
+  MessageSquare,
+  Monitor,
+  Moon,
+  Palette,
+  Plug,
+  School,
+  Sun,
+  User
+} from 'lucide-react'
 import type { SourceId, ThemeMode } from '@shared/types'
 import { useHub } from '@/store'
 import { Button, Card, Chip, PageHeader, Toggle } from '@/components/ui'
@@ -22,7 +37,7 @@ function Section({ title, icon, children }: { title: string; icon: ReactNode; ch
     <Card>
       <div className="flex items-center gap-2 px-5 pt-4 pb-3">
         <span className="text-muted">{icon}</span>
-        <h2 className="text-[13px] font-semibold tracking-wide uppercase">{title}</h2>
+        <h2 className="font-serif text-[15px] font-semibold">{title}</h2>
       </div>
       <div className="divide-y divide-line border-t border-line">{children}</div>
     </Card>
@@ -30,7 +45,8 @@ function Section({ title, icon, children }: { title: string; icon: ReactNode; ch
 }
 
 const SOURCE_META: Record<string, { icon: ReactNode; desc: string }> = {
-  lms: { icon: <BookOpen size={18} />, desc: 'Courses, assignments, deadlines, grades and announcements' },
+  lms: { icon: <BookOpen size={18} />, desc: 'Courses, assignments, deadlines, grades and announcements (Sakai)' },
+  piazza: { icon: <MessageSquare size={18} />, desc: 'Course Q&A, instructor notes and pinned posts' },
   outlook: { icon: <Mail size={18} />, desc: 'Important emails and your Outlook calendar' },
   slack: { icon: <Hash size={18} />, desc: 'Mentions, DMs and course channels' },
   zambeel: { icon: <School size={18} />, desc: 'Class timetable and exam schedule' }
@@ -39,16 +55,52 @@ const SOURCE_META: Record<string, { icon: ReactNode; desc: string }> = {
 const REMINDER_OPTIONS = [1, 3, 6, 12, 24, 48, 72]
 
 export function SettingsPage() {
-  const { state, updateSettings, clearSampleData, loadSampleData } = useHub()
+  const { state, updateSettings, clearSampleData, loadSampleData, connect, disconnect, setLmsCalendarLink } = useHub()
   const s = state.settings
   const [name, setName] = useState(s.userName)
   const [tested, setTested] = useState(false)
+  const [busyId, setBusyId] = useState<SourceId | null>(null)
+  const [calInputOpen, setCalInputOpen] = useState(false)
+  const [calUrl, setCalUrl] = useState('')
+  const [calErr, setCalErr] = useState<string | null>(null)
 
   const toggleReminder = (h: number) => {
     const set = new Set(s.notifyHoursBefore)
     if (set.has(h)) set.delete(h)
     else set.add(h)
     updateSettings({ notifyHoursBefore: Array.from(set).sort((a, b) => b - a) })
+  }
+
+  const handleConnect = async (id: SourceId) => {
+    setBusyId(id)
+    try {
+      await connect(id)
+    } finally {
+      setBusyId(null)
+    }
+  }
+
+  const handleDisconnect = async (id: SourceId) => {
+    setBusyId(id)
+    try {
+      await disconnect(id)
+    } finally {
+      setBusyId(null)
+    }
+  }
+
+  const saveCalUrl = async () => {
+    setCalErr(null)
+    setBusyId('lms')
+    try {
+      await setLmsCalendarLink(calUrl)
+      setCalInputOpen(false)
+      setCalUrl('')
+    } catch (err) {
+      setCalErr(err instanceof Error ? err.message : String(err))
+    } finally {
+      setBusyId(null)
+    }
   }
 
   return (
@@ -58,24 +110,92 @@ export function SettingsPage() {
         <Section title="Connections" icon={<Plug size={15} />}>
           {state.sources.map((src) => {
             const meta = SOURCE_META[src.id as SourceId]
+            const busy = busyId === src.id
             return (
-              <div key={src.id} className="flex items-center gap-4 px-5 py-4">
-                <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-panel-2 text-muted">{meta?.icon}</div>
-                <div className="min-w-0 flex-1">
-                  <div className="text-sm font-medium">{src.label}</div>
-                  <div className="text-xs text-muted">{meta?.desc}</div>
-                  {src.lastError && <div className="mt-1 text-xs text-rose-500">Error: {src.lastError}</div>}
-                </div>
-                {src.connected ? (
-                  <div className="text-right">
-                    <span className="rounded-full bg-emerald-500/15 px-2.5 py-1 text-xs font-medium text-emerald-500">Connected</span>
-                    {src.lastSync && <div className="mt-1 text-[11px] text-muted">Synced {relative(src.lastSync)}</div>}
+              <div key={src.id} className="px-5 py-4">
+                <div className="flex items-start gap-4">
+                  <div className="mt-0.5 flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-panel-2 text-muted">
+                    {meta?.icon}
                   </div>
-                ) : (
-                  <span className="rounded-full bg-panel-2 px-2.5 py-1 text-xs text-muted">
-                    {src.comingInPhase ? `Coming in Phase ${src.comingInPhase}` : 'Not connected'}
-                  </span>
-                )}
+                  <div className="min-w-0 flex-1">
+                    <div className="flex items-center gap-2">
+                      <span className="text-sm font-medium">{src.label}</span>
+                      {src.connected && (
+                        <span className="rounded-full bg-ok/15 px-2 py-0.5 text-[11px] font-medium text-ok">Connected</span>
+                      )}
+                      {src.account && <span className="text-xs text-muted">· {src.account}</span>}
+                    </div>
+                    <div className="mt-0.5 text-xs text-muted">{meta?.desc}</div>
+                    {src.lastSync && <div className="mt-1 text-[11px] text-muted">Last synced {relative(src.lastSync)}</div>}
+                    {src.lastError && <div className="mt-1 text-xs text-danger">{src.lastError}</div>}
+                    {src.log && src.log.length > 0 && (
+                      <details className="mt-1.5 text-[11px] text-muted">
+                        <summary className="cursor-pointer hover:text-fg">Sync details</summary>
+                        <ul className="mt-1 list-disc space-y-0.5 pl-4">
+                          {src.log.map((line, idx) => (
+                            <li key={idx}>{line}</li>
+                          ))}
+                        </ul>
+                      </details>
+                    )}
+                    {src.id === 'lms' && (
+                      <div className="mt-2.5">
+                        {!calInputOpen ? (
+                          <button
+                            onClick={() => setCalInputOpen(true)}
+                            className="inline-flex items-center gap-1.5 text-xs text-muted hover:text-fg"
+                          >
+                            <Calendar size={12} />
+                            {src.hasCalendarLink ? 'Backup calendar link saved · Change or remove' : 'Optional: add LMS calendar export link (.ics)'}
+                          </button>
+                        ) : (
+                          <div className="mt-1 space-y-2 rounded-lg border border-line bg-panel-2/60 p-3">
+                            <div className="text-xs text-muted">
+                              In LMS, open <b>Calendar → Publish (private)</b> and paste the <code>.ics</code> link below:
+                            </div>
+                            <div className="flex gap-2">
+                              <input
+                                className="selectable h-8 flex-1 rounded-lg border border-line bg-panel px-2.5 text-xs outline-none focus:border-accent"
+                                placeholder="https://lms.lums.edu.pk/..."
+                                value={calUrl}
+                                onChange={(e) => setCalUrl(e.target.value)}
+                              />
+                              <Button size="sm" variant="primary" onClick={saveCalUrl} disabled={busy}>
+                                {calUrl.trim() ? 'Save' : 'Clear'}
+                              </Button>
+                              <Button size="sm" variant="ghost" onClick={() => setCalInputOpen(false)}>
+                                Cancel
+                              </Button>
+                            </div>
+                            {calErr && <div className="text-xs text-danger">{calErr}</div>}
+                          </div>
+                        )}
+                      </div>
+                    )}
+                  </div>
+                  <div className="flex shrink-0 items-center gap-2">
+                    {src.canConnect ? (
+                      src.connected ? (
+                        <>
+                          <Button size="sm" onClick={() => handleConnect(src.id)} disabled={busy}>
+                            {busy ? 'Opening…' : 'Sign in again'}
+                          </Button>
+                          <Button size="sm" variant="danger" onClick={() => handleDisconnect(src.id)} disabled={busy}>
+                            Disconnect
+                          </Button>
+                        </>
+                      ) : (
+                        <Button size="sm" variant="primary" onClick={() => handleConnect(src.id)} disabled={busy}>
+                          {busy ? 'Opening…' : 'Sign in'}
+                        </Button>
+                      )
+                    ) : (
+                      <span className="rounded-full bg-panel-2 px-2.5 py-1 text-xs text-muted">
+                        {src.comingInPhase ? `Coming in Phase ${src.comingInPhase}` : 'Not connected'}
+                      </span>
+                    )}
+                  </div>
+                </div>
               </div>
             )
           })}
@@ -182,11 +302,11 @@ export function SettingsPage() {
             )}
           </Row>
           <Row title="Privacy" hint="Everything is stored only on this computer, in your Windows user profile. Nothing is sent to any server apart from LUMS's own platforms.">
-            <span className="text-xs text-emerald-500">Local only</span>
+            <span className="text-xs text-ok">Local only</span>
           </Row>
         </Section>
 
-        <p className="pb-4 text-center text-[11px] text-muted">LUMS Hub v0.1.0 · Phase 1 · Not an official LUMS app</p>
+        <p className="pb-4 text-center text-[11px] text-muted">LUMS Hub v0.2.0 · Phase 2 · Not an official LUMS app</p>
       </div>
     </>
   )

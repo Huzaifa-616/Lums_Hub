@@ -1,5 +1,5 @@
 import { useState } from 'react'
-import { ArrowLeft, BookOpen, Clock, GraduationCap, Hash, Mail, MapPin, Megaphone, Plus } from 'lucide-react'
+import { ArrowLeft, BookOpen, Clock, ExternalLink, GraduationCap, Hash, Mail, MapPin, Megaphone, MessageSquare, Plus } from 'lucide-react'
 import { useHub } from '@/store'
 import { Button, Card, EmptyState, PageHeader, SectionHeader, UnreadDot } from '@/components/ui'
 import { DeadlineRow } from '@/components/DeadlineRow'
@@ -21,7 +21,8 @@ export function CoursesPage() {
           const unread =
             state.announcements.filter((a) => a.courseId === c.id && !state.user.read[a.id]).length +
             state.emails.filter((e) => e.courseId === c.id && !state.user.read[e.id]).length +
-            state.slack.filter((s) => s.courseId === c.id && !state.user.read[s.id]).length
+            state.slack.filter((s) => s.courseId === c.id && !state.user.read[s.id]).length +
+            (state.piazza ?? []).filter((p) => p.courseId === c.id && !state.user.read[p.id]).length
           const days = Array.from(new Set(state.sessions.filter((s) => s.courseId === c.id).map((s) => DAY[s.day])))
           return (
             <Card key={c.id} onClick={() => navigate(`/courses/${c.id}`)} className="overflow-hidden">
@@ -95,6 +96,7 @@ export function CourseDetailPage({ id }: { id: string }) {
   const announcements = state.announcements.filter((a) => a.courseId === id).sort((a, b) => b.postedAt.localeCompare(a.postedAt))
   const emails = state.emails.filter((e) => e.courseId === id).sort((a, b) => b.receivedAt.localeCompare(a.receivedAt))
   const slack = state.slack.filter((s) => s.courseId === id).sort((a, b) => b.postedAt.localeCompare(a.postedAt))
+  const piazza = (state.piazza ?? []).filter((p) => p.courseId === id).sort((a, b) => b.postedAt.localeCompare(a.postedAt))
   const sessions = state.sessions.filter((s) => s.courseId === id).sort((a, b) => a.day - b.day || a.start.localeCompare(b.start))
 
   return (
@@ -191,6 +193,36 @@ export function CourseDetailPage({ id }: { id: string }) {
               </div>
             </Card>
           </div>
+
+          <Card>
+            <SectionHeader title="Piazza" icon={<MessageSquare size={15} />} count={piazza.length} />
+            <div className="divide-y divide-line border-t border-line">
+              {piazza.map((p) => (
+                <div key={p.id} className="px-5 py-3" onMouseEnter={() => markRead([p.id])}>
+                  <div className="flex items-center gap-2">
+                    <UnreadDot show={!state.user.read[p.id]} />
+                    <span className="truncate text-xs text-muted">
+                      {p.instructor ? 'Instructor' : 'Student'} · {p.kind}
+                      {p.pinned ? ' · Pinned' : ''}
+                    </span>
+                    <span className="ml-auto shrink-0 text-[11px] text-muted">{feedTime(p.postedAt)}</span>
+                    {p.url && (
+                      <button
+                        onClick={() => window.hub.openExternal(p.url!)}
+                        className="rounded p-1 text-muted hover:text-fg"
+                        title="Open in Piazza"
+                      >
+                        <ExternalLink size={12} />
+                      </button>
+                    )}
+                  </div>
+                  <div className="mt-1 truncate text-sm font-medium">{p.subject}</div>
+                  {p.snippet && <p className="selectable mt-0.5 line-clamp-2 text-xs text-muted">{p.snippet}</p>}
+                </div>
+              ))}
+              {piazza.length === 0 && <EmptyState icon={<MessageSquare size={20} />} title="No Piazza posts" />}
+            </div>
+          </Card>
         </div>
 
         <div className="space-y-6">
@@ -215,7 +247,7 @@ export function CourseDetailPage({ id }: { id: string }) {
                 return (
                   <div key={g.id} className="flex items-center justify-between rounded-lg px-3 py-2 hover:bg-panel-2/60">
                     <span className="truncate text-sm">{g.title}</span>
-                    <span className={cn('text-sm font-semibold', p !== null && (p >= 80 ? 'text-emerald-500' : p >= 60 ? 'text-amber-500' : 'text-rose-500'))}>
+                    <span className={cn('text-sm font-semibold', p !== null && (p >= 80 ? 'text-ok' : p >= 60 ? 'text-warn' : 'text-danger'))}>
                       {g.score ?? '–'}/{g.max}
                     </span>
                   </div>

@@ -8,8 +8,8 @@ export function createAppIcon(size = 256): NativeImage {
   const buf = Buffer.alloc(size * size * 4)
   const r = size * 0.22 // corner radius
   const lerp = (a: number, b: number, t: number) => a + (b - a) * t
-  const c1 = [99, 102, 241] // indigo-500
-  const c2 = [168, 85, 247] // purple-500
+  const c1 = [62, 107, 82] // forest green
+  const c2 = [52, 92, 70] // deeper green
 
   // Check mark polyline (in 0..1 units)
   const pts = [

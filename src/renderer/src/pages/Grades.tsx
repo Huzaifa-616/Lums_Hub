@@ -6,7 +6,7 @@ import { cn, courseStanding, feedTime, pct } from '@/lib/utils'
 
 function tone(p: number | null) {
   if (p === null) return 'text-muted'
-  return p >= 80 ? 'text-emerald-500' : p >= 60 ? 'text-amber-500' : 'text-rose-500'
+  return p >= 80 ? 'text-ok' : p >= 60 ? 'text-warn' : 'text-danger'
 }
 
 export function GradesPage() {
@@ -58,7 +58,7 @@ export function GradesPage() {
               </div>
               <table className="w-full text-sm">
                 <thead>
-                  <tr className="text-left text-[11px] tracking-wide text-muted uppercase">
+                  <tr className="text-left text-xs text-muted">
                     <th className="px-5 py-2 font-medium">Item</th>
                     <th className="px-2 py-2 text-right font-medium">Score</th>
                     <th className="px-2 py-2 font-medium">vs class avg</th>

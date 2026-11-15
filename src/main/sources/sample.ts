@@ -6,6 +6,7 @@ import type {
   DeadlineItem,
   Email,
   Grade,
+  PiazzaPost,
   SlackMessage,
   SourceData
 } from '../../shared/types'
@@ -29,11 +30,11 @@ export function generateSampleData(now = new Date()): SourceData {
   const ago = (ms: number): string => new Date(now.getTime() - ms).toISOString()
 
   const courses: Course[] = [
-    { id: 's-cs100', code: 'CS 100', name: 'Computational Problem Solving', instructor: 'Dr. Ayesha Malik', color: '#6366f1', source: 'sample' },
-    { id: 's-math101', code: 'MATH 101', name: 'Calculus I', instructor: 'Dr. Imran Qureshi', color: '#f59e0b', source: 'sample' },
-    { id: 's-econ100', code: 'ECON 100', name: 'Principles of Economics', instructor: 'Dr. Sana Farooq', color: '#10b981', source: 'sample' },
-    { id: 's-wr100', code: 'WR 100', name: 'Writing & Communication', instructor: 'Ms. Hira Siddiqui', color: '#ec4899', source: 'sample' },
-    { id: 's-ss102', code: 'SS 102', name: 'Pakistan Studies', instructor: 'Dr. Usman Raza', color: '#06b6d4', source: 'sample' }
+    { id: 's-cs100', code: 'CS 100', name: 'Computational Problem Solving', instructor: 'Dr. Ayesha Malik', color: '#4f7290', source: 'sample' },
+    { id: 's-math101', code: 'MATH 101', name: 'Calculus I', instructor: 'Dr. Imran Qureshi', color: '#b8862b', source: 'sample' },
+    { id: 's-econ100', code: 'ECON 100', name: 'Principles of Economics', instructor: 'Dr. Sana Farooq', color: '#5a8a5e', source: 'sample' },
+    { id: 's-wr100', code: 'WR 100', name: 'Writing & Communication', instructor: 'Ms. Hira Siddiqui', color: '#b5654a', source: 'sample' },
+    { id: 's-ss102', code: 'SS 102', name: 'Pakistan Studies', instructor: 'Dr. Usman Raza', color: '#8a5a7a', source: 'sample' }
   ]
 
   const items: DeadlineItem[] = [
@@ -106,11 +107,17 @@ export function generateSampleData(now = new Date()): SourceData {
     { id: 's-s5', workspace: 'CS 100 Fall 26', channel: '#random', author: 'Ali', text: 'anyone going to the coding society meetup?', postedAt: ago(1 * D), mention: false, courseId: 's-cs100', source: 'sample' }
   ]
 
+  const piazza: PiazzaPost[] = [
+    { id: 's-p1', courseId: 's-cs100', className: 'CS 100', subject: '[PA2] Common mistakes & starter code update', snippet: 'We pushed a minor fix to the starter file test_pa2.py. Please re-download if you downloaded before Tuesday 6pm.', postedAt: ago(2 * H), kind: 'note', instructor: true, pinned: true, source: 'sample' },
+    { id: 's-p2', courseId: 's-cs100', className: 'CS 100', subject: 'Maximum recursion depth exceeded on test case 4', snippet: 'Instructor answer: Make sure your base case handles empty lists (len(lst) == 0) before indexing lst[0].', postedAt: ago(6 * H), kind: 'question', instructor: true, pinned: false, source: 'sample' },
+    { id: 's-p3', courseId: 's-math101', className: 'MATH 101', subject: 'Practice problems for Quiz 4 (Limits & Continuity)', snippet: 'Worked solutions to the practice sheet from recitation have been attached below.', postedAt: ago(1 * D), kind: 'note', instructor: true, pinned: true, source: 'sample' }
+  ]
+
   const events: CalendarEvent[] = [
     { id: 's-ev1', title: 'Advisor meeting', start: at(1, 15, 0), end: at(1, 15, 30), location: 'SBASSE Faculty Office 9-112', source: 'sample' },
     { id: 's-ev2', title: 'Midterm review session (MATH 101)', start: at(6, 16, 0), end: at(6, 18, 0), location: 'SDSB A2', courseId: 's-math101', source: 'sample' },
     { id: 's-ev3', title: 'Coding society meetup', start: at(2, 18, 30), end: at(2, 20, 0), location: 'PDC', source: 'sample' }
   ]
 
-  return { courses, items, grades, sessions, announcements, emails, slack, events }
+  return { courses, items, grades, sessions, announcements, emails, slack, piazza, events }
 }

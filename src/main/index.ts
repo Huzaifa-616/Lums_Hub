@@ -1,9 +1,11 @@
 import { app, BrowserWindow, ipcMain, Menu, nativeTheme, shell, Tray } from 'electron'
 import { join } from 'path'
-import type { NewTodo, Settings } from '../shared/types'
+import type { NewTodo, Settings, SourceId } from '../shared/types'
 import { Hub } from './hub'
 import { createAppIcon } from './icon'
 import { Notifier } from './notifier'
+import { LmsSource } from './sources/lms'
+import { PiazzaSource } from './sources/piazza'
 import { Store } from './store'
 
 app.setAppUserModelId('pk.lums.hub') // needed for Windows notifications
@@ -22,8 +24,8 @@ if (!app.requestSingleInstanceLock()) {
   app.quit()
 }
 
-const DARK = { color: '#0b0f17', symbolColor: '#cbd5e1' }
-const LIGHT = { color: '#f6f7fb', symbolColor: '#334155' }
+const DARK = { color: '#1b1916', symbolColor: '#d8d0c4' }
+const LIGHT = { color: '#f4f0e8', symbolColor: '#4a423a' }
 
 function isDark(settings: Settings): boolean {
   return settings.theme === 'dark' || (settings.theme === 'system' && nativeTheme.shouldUseDarkColors)
@@ -32,6 +34,8 @@ function isDark(settings: Settings): boolean {
 app.whenReady().then(async () => {
   const store = new Store()
   const hub = new Hub(store)
+  hub.register(new LmsSource(store, () => win))
+  hub.register(new PiazzaSource(store, () => win))
 
   // First launch: show sample data so the app isn't empty
   if (store.isFirstRun) hub.loadSampleData()
@@ -158,6 +162,20 @@ app.whenReady().then(async () => {
     if (/^https?:\/\//.test(url)) return shell.openExternal(url)
   })
   ipcMain.handle('hub:testNotification', () => notifier.test())
+  ipcMain.handle('hub:connect', async (_e, id: SourceId) => {
+    await hub.connect(id)
+    notifier.check()
+    return hub.getState()
+  })
+  ipcMain.handle('hub:disconnect', async (_e, id: SourceId) => {
+    await hub.disconnect(id)
+    return hub.getState()
+  })
+  ipcMain.handle('hub:setLmsCalendarLink', async (_e, url: string) => {
+    await hub.setLmsCalendarLink(url)
+    notifier.check()
+    return hub.getState()
+  })
 
   nativeTheme.on('updated', () => {
     if (store.state.settings.theme === 'system') applyTitleBar()

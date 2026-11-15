@@ -9,6 +9,7 @@ import {
   Hash,
   Mail,
   Megaphone,
+  MessageSquare,
   MapPin,
   PartyPopper
 } from 'lucide-react'
@@ -32,12 +33,12 @@ function Stat({
   onClick: () => void
 }) {
   return (
-    <Card onClick={onClick} className="flex items-center gap-4 px-5 py-4">
-      <div className={cn('flex h-10 w-10 items-center justify-center rounded-xl', tone)}>{icon}</div>
-      <div>
-        <div className="text-2xl leading-none font-semibold">{value}</div>
-        <div className="mt-1 text-xs text-muted">{label}</div>
+    <Card onClick={onClick} className="px-5 py-4">
+      <div className="flex items-center gap-2 text-xs text-muted">
+        <span className={cn('opacity-80', tone)}>{icon}</span>
+        {label}
       </div>
+      <div className="mt-2 font-serif text-3xl leading-none font-semibold">{value}</div>
     </Card>
   )
 }
@@ -61,9 +62,13 @@ export function TodayPage() {
     .filter((e) => e.important)
     .sort((a, b) => b.receivedAt.localeCompare(a.receivedAt))
   const mentions = state.slack.filter((s) => s.mention).sort((a, b) => b.postedAt.localeCompare(a.postedAt))
+  const importantPiazza = (state.piazza ?? [])
+    .filter((p) => p.instructor || p.pinned)
+    .sort((a, b) => b.postedAt.localeCompare(a.postedAt))
   const unreadInbox =
     importantEmails.filter((e) => !state.user.read[e.id]).length +
-    mentions.filter((m) => !state.user.read[m.id]).length
+    mentions.filter((m) => !state.user.read[m.id]).length +
+    importantPiazza.filter((p) => !state.user.read[p.id]).length
 
   const announcements = [...state.announcements].sort((a, b) => b.postedAt.localeCompare(a.postedAt)).slice(0, 4)
 
@@ -101,6 +106,14 @@ export function TodayPage() {
       text: m.text,
       time: m.postedAt,
       courseId: m.courseId
+    })),
+    ...importantPiazza.slice(0, 3).map((p) => ({
+      id: p.id,
+      icon: <MessageSquare size={14} />,
+      who: `Piazza · ${p.className}`,
+      text: p.subject,
+      time: p.postedAt,
+      courseId: p.courseId
     }))
   ]
     .sort((a, b) => b.time.localeCompare(a.time))
@@ -115,7 +128,7 @@ export function TodayPage() {
           <p className="text-sm text-muted">{format(now, 'EEEE, d MMMM')}</p>
           <h1 className="mt-1 text-3xl font-semibold tracking-tight">
             {greeting(now)}
-            {name ? `, ${name}` : ''} 👋
+            {name ? `, ${name}` : ''}
           </h1>
           <p className="mt-2 text-sm text-muted">
             {dueToday > 0
@@ -128,10 +141,10 @@ export function TodayPage() {
       </div>
 
       <div className="mb-6 grid grid-cols-2 gap-4 xl:grid-cols-4">
-        <Stat label="Due in 24 hours" value={dueToday} icon={<AlarmClock size={18} />} tone="bg-rose-500/12 text-rose-500" onClick={() => navigate('/deadlines')} />
-        <Stat label="Due this week" value={upcoming.length} icon={<Clock size={18} />} tone="bg-amber-500/12 text-amber-500" onClick={() => navigate('/deadlines')} />
-        <Stat label="New grades" value={newGrades.length} icon={<GraduationCap size={18} />} tone="bg-emerald-500/12 text-emerald-500" onClick={() => navigate('/grades')} />
-        <Stat label="Unread important" value={unreadInbox} icon={<BellRing size={18} />} tone="bg-indigo-500/12 text-indigo-500" onClick={() => navigate('/inbox')} />
+        <Stat label="Due in 24 hours" value={dueToday} icon={<AlarmClock size={14} />} tone="text-danger" onClick={() => navigate('/deadlines')} />
+        <Stat label="Due this week" value={upcoming.length} icon={<Clock size={14} />} tone="text-warn" onClick={() => navigate('/deadlines')} />
+        <Stat label="New grades" value={newGrades.length} icon={<GraduationCap size={14} />} tone="text-ok" onClick={() => navigate('/grades')} />
+        <Stat label="Unread important" value={unreadInbox} icon={<BellRing size={14} />} tone="text-info" onClick={() => navigate('/inbox')} />
       </div>
 
       <div className="grid grid-cols-1 gap-6 lg:grid-cols-3">
@@ -213,7 +226,7 @@ export function TodayPage() {
                     <div className="min-w-0 flex-1">
                       <div className="flex items-center justify-between gap-2">
                         <span className="text-sm font-medium">{c?.code}</span>
-                        {live && <span className="text-[10px] font-semibold tracking-wide text-accent uppercase">Now</span>}
+                        {live && <span className="text-[11px] font-medium text-accent">Now</span>}
                       </div>
                       <div className="truncate text-xs text-muted">{c?.name}</div>
                       <div className="mt-1.5 flex items-center gap-3 text-[11px] text-muted">
@@ -262,7 +275,7 @@ export function TodayPage() {
                         <span className="text-muted">/{g.max}</span>
                       </div>
                       {p !== null && (
-                        <div className={cn('text-[11px]', p >= 80 ? 'text-emerald-500' : p >= 60 ? 'text-amber-500' : 'text-rose-500')}>
+                        <div className={cn('text-[11px]', p >= 80 ? 'text-ok' : p >= 60 ? 'text-warn' : 'text-danger')}>
                           {p.toFixed(0)}%
                         </div>
                       )}

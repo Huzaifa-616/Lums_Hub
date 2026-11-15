@@ -15,7 +15,7 @@ function SampleBanner() {
   const [hidden, setHidden] = useState(false)
   if (!state.usingSampleData || hidden) return null
   return (
-    <div className="mx-8 mt-2 mb-4 flex items-center gap-3 rounded-xl border border-amber-500/30 bg-amber-500/10 px-4 py-2.5 text-xs text-amber-600 dark:text-amber-300">
+    <div className="mx-8 mt-2 mb-4 flex items-center gap-3 rounded-xl border border-warn/30 bg-warn/10 px-4 py-2.5 text-xs text-warn">
       <FlaskConical size={15} />
       <span className="flex-1">
         You're looking at <b>sample data</b>. Your real LMS, Outlook, Slack and Zambeel data will show up here once they're connected.
@@ -23,7 +23,7 @@ function SampleBanner() {
       <button className="font-semibold underline-offset-2 hover:underline" onClick={() => navigate('/settings')}>
         Settings
       </button>
-      <button onClick={() => setHidden(true)} className="rounded p-0.5 hover:bg-amber-500/20">
+      <button onClick={() => setHidden(true)} className="rounded p-0.5 hover:bg-warn/20">
         <X size={14} />
       </button>
     </div>

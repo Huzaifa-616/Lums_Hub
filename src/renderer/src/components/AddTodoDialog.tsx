@@ -37,7 +37,7 @@ export function AddTodoDialog({ onClose, defaultCourseId }: { onClose: () => voi
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 backdrop-blur-sm" onClick={onClose}>
       <div
-        className="w-[440px] rounded-2xl border border-line bg-panel p-5 shadow-2xl animate-in"
+        className="w-[440px] rounded-xl border border-line bg-panel p-5 shadow-2xl animate-in"
         onClick={(e) => e.stopPropagation()}
       >
         <div className="mb-4 flex items-center justify-between">

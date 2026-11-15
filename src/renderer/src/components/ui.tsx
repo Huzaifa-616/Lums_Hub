@@ -1,5 +1,5 @@
 import type { ButtonHTMLAttributes, ReactNode } from 'react'
-import { BookOpen, Calendar, Hash, Mail, School, User } from 'lucide-react'
+import { BookOpen, Calendar, Hash, Mail, MessageSquare, School, User } from 'lucide-react'
 import type { Course, SourceId } from '@shared/types'
 import { SOURCE_LABELS } from '@shared/types'
 import { cn } from '@/lib/utils'
@@ -17,7 +17,7 @@ export function Card({
     <div
       onClick={onClick}
       className={cn(
-        'rounded-2xl border border-line bg-panel shadow-[0_1px_2px_rgba(0,0,0,0.04)]',
+        'rounded-xl border border-line bg-panel shadow-[0_1px_2px_rgba(0,0,0,0.04)]',
         onClick && 'cursor-pointer transition hover:border-accent/50',
         className
       )}
@@ -42,7 +42,7 @@ export function SectionHeader({
     <div className="flex items-center justify-between px-5 pt-4 pb-3">
       <div className="flex items-center gap-2">
         {icon && <span className="text-muted">{icon}</span>}
-        <h2 className="text-[13px] font-semibold tracking-wide text-fg uppercase">{title}</h2>
+        <h2 className="font-serif text-[15px] font-semibold text-fg">{title}</h2>
         {count !== undefined && (
           <span className="rounded-full bg-panel-2 px-2 py-0.5 text-[11px] font-medium text-muted">{count}</span>
         )}
@@ -71,7 +71,7 @@ export function Button({
         variant === 'primary' && 'bg-accent text-accent-fg hover:brightness-110',
         variant === 'default' && 'border border-line bg-panel hover:bg-panel-2',
         variant === 'ghost' && 'text-muted hover:bg-panel-2 hover:text-fg',
-        variant === 'danger' && 'border border-rose-500/30 text-rose-500 hover:bg-rose-500/10',
+        variant === 'danger' && 'border border-danger/30 text-danger hover:bg-danger/10',
         className
       )}
     >
@@ -94,6 +94,7 @@ export function CourseTag({ course, className }: { course?: Course; className?: 
 
 const SOURCE_ICON: Record<SourceId, ReactNode> = {
   lms: <BookOpen size={11} />,
+  piazza: <MessageSquare size={11} />,
   zambeel: <School size={11} />,
   outlook: <Mail size={11} />,
   slack: <Hash size={11} />,

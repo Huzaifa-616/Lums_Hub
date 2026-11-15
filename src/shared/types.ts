@@ -1,6 +1,6 @@
 // Shared data model used by both the Electron main process and the React UI.
 
-export type SourceId = 'lms' | 'zambeel' | 'outlook' | 'slack' | 'manual' | 'sample'
+export type SourceId = 'lms' | 'piazza' | 'zambeel' | 'outlook' | 'slack' | 'manual' | 'sample'
 
 export interface Course {
   id: string
@@ -98,6 +98,20 @@ export interface CalendarEvent {
   url?: string
 }
 
+export interface PiazzaPost {
+  id: string
+  courseId?: string
+  className: string // Piazza class name, e.g. "CS 100"
+  subject: string
+  snippet: string
+  postedAt: string
+  kind: 'question' | 'note' | 'poll' | 'other'
+  instructor: boolean // posted / endorsed as an instructor note
+  pinned: boolean
+  url?: string
+  source: SourceId
+}
+
 /** Everything a single source can provide on a sync. */
 export interface SourceData {
   courses: Course[]
@@ -107,6 +121,7 @@ export interface SourceData {
   announcements: Announcement[]
   emails: Email[]
   slack: SlackMessage[]
+  piazza: PiazzaPost[]
   events: CalendarEvent[]
 }
 
@@ -125,9 +140,13 @@ export interface SourceStatus {
   id: SourceId
   label: string
   connected: boolean
+  canConnect: boolean // has a working sign-in in this version
+  account?: string // e.g. the name you're signed in as
   lastSync?: string
   lastError?: string
+  log?: string[] // details from the last sync, for troubleshooting
   comingInPhase?: number
+  hasCalendarLink?: boolean // LMS only: backup iCal link saved
 }
 
 /** Per-user state that is never overwritten by syncs. */
@@ -146,6 +165,7 @@ export interface AppState extends SourceData {
 
 export const SOURCE_LABELS: Record<SourceId, string> = {
   lms: 'LMS',
+  piazza: 'Piazza',
   zambeel: 'Zambeel',
   outlook: 'Outlook',
   slack: 'Slack',
@@ -174,5 +194,8 @@ export interface HubApi {
   loadSampleData(): Promise<AppState>
   openExternal(url: string): Promise<void>
   testNotification(): Promise<void>
+  connect(id: SourceId): Promise<AppState>
+  disconnect(id: SourceId): Promise<AppState>
+  setLmsCalendarLink(url: string): Promise<AppState>
   onStateChanged(cb: (state: AppState) => void): () => void
 }

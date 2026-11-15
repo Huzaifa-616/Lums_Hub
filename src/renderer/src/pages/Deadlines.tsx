@@ -104,7 +104,7 @@ export function DeadlinesPage() {
         {GROUP_ORDER.filter((g) => groups.has(g)).map((g) => (
           <Card key={g}>
             <div className="flex items-center gap-2 px-5 pt-4 pb-3">
-              <h2 className={`text-[13px] font-semibold tracking-wide uppercase ${g === 'Overdue' ? 'text-rose-500' : ''}`}>{g}</h2>
+              <h2 className={`font-serif text-[15px] font-semibold ${g === 'Overdue' ? 'text-danger' : ''}`}>{g}</h2>
               <span className="rounded-full bg-panel-2 px-2 py-0.5 text-[11px] text-muted">{groups.get(g)!.length}</span>
             </div>
             <div className="divide-y divide-line border-t border-line">

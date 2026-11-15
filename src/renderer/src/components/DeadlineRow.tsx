@@ -29,7 +29,7 @@ export function DeadlineRow({ item, compact = false }: { item: DeadlineItem; com
         title={item.submitted ? 'Submitted on LMS' : done ? 'Mark as not done' : 'Mark as done'}
         className={cn(
           'mt-0.5 flex h-[18px] w-[18px] shrink-0 items-center justify-center rounded-md border transition',
-          done ? 'border-emerald-500 bg-emerald-500 text-white' : 'border-line hover:border-accent'
+          done ? 'border-ok bg-ok text-panel' : 'border-line hover:border-accent'
         )}
       >
         {done && <Check size={12} strokeWidth={3} />}
@@ -43,7 +43,7 @@ export function DeadlineRow({ item, compact = false }: { item: DeadlineItem; com
           <CourseTag course={c} />
           <span className="rounded-md bg-panel-2 px-1.5 py-0.5 text-[11px]">{TYPE_LABEL[item.type]}</span>
           {!compact && <SourceBadge source={item.source} />}
-          {item.submitted && <span className="text-[11px] text-emerald-500">Submitted</span>}
+          {item.submitted && <span className="text-[11px] text-ok">Submitted</span>}
         </div>
         {open && item.description && (
           <p className="selectable mt-2 text-xs leading-relaxed text-muted animate-in">{item.description}</p>
@@ -70,7 +70,7 @@ export function DeadlineRow({ item, compact = false }: { item: DeadlineItem; com
         {item.source === 'manual' && (
           <button
             onClick={() => deleteTodo(item.id)}
-            className="rounded-md p-1.5 text-muted hover:bg-panel hover:text-rose-500"
+            className="rounded-md p-1.5 text-muted hover:bg-panel hover:text-danger"
             title="Delete to-do"
           >
             <Trash2 size={14} />

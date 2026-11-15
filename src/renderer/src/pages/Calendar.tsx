@@ -36,7 +36,7 @@ export function CalendarPage() {
         sub: [s.kind && s.kind !== 'lecture' ? s.kind : '', s.location].filter(Boolean).join(' · '),
         startMin: minutesOf(s.start),
         endMin: minutesOf(s.end),
-        color: c?.color ?? '#6366f1',
+        color: c?.color ?? 'var(--accent)',
         kind: 'class'
       })
     }
@@ -50,7 +50,7 @@ export function CalendarPage() {
         sub: e.location,
         startMin: st.getHours() * 60 + st.getMinutes(),
         endMin: en.getHours() * 60 + en.getMinutes(),
-        color: course(e.courseId)?.color ?? '#64748b',
+        color: course(e.courseId)?.color ?? 'var(--muted)',
         kind: 'event'
       })
     }
@@ -91,7 +91,7 @@ export function CalendarPage() {
           <div />
           {days.map((d) => (
             <div key={d.toISOString()} className={cn('border-l border-line px-2 py-3 text-center', isToday(d) && 'bg-accent/8')}>
-              <div className="text-[11px] font-medium tracking-wide text-muted uppercase">{format(d, 'EEE')}</div>
+              <div className="text-xs font-medium text-muted">{format(d, 'EEE')}</div>
               <div
                 className={cn(
                   'mx-auto mt-1 flex h-7 w-7 items-center justify-center rounded-full text-sm font-semibold',
@@ -106,7 +106,7 @@ export function CalendarPage() {
 
         {/* Deadlines strip */}
         <div className="grid grid-cols-[56px_repeat(7,minmax(0,1fr))] border-b border-line bg-panel-2/40">
-          <div className="flex items-start justify-end px-2 pt-2 text-[10px] font-medium text-muted uppercase">Due</div>
+          <div className="flex items-start justify-end px-2 pt-2 text-[11px] font-medium text-muted">Due</div>
           {days.map((d) => (
             <div
               key={d.toISOString()}
@@ -121,7 +121,7 @@ export function CalendarPage() {
                     key={i.id}
                     title={`${c?.code ?? ''} ${i.title} · ${TYPE_LABEL[i.type]} · ${format(new Date(i.due), 'h:mm a')}`}
                     className={cn('truncate rounded-md px-1.5 py-1 text-[11px] font-medium', done && 'line-through opacity-50')}
-                    style={{ backgroundColor: (c?.color ?? '#6366f1') + '26', color: c?.color ?? 'var(--accent)' }}
+                    style={{ backgroundColor: (c?.color ?? 'var(--accent)') + '26', color: c?.color ?? 'var(--accent)' }}
                   >
                     {i.type === 'exam' ? '📝 ' : ''}
                     {i.title}
@@ -180,8 +180,8 @@ export function CalendarPage() {
               })}
               {isToday(d) && nowMin >= START_HOUR * 60 && nowMin <= END_HOUR * 60 && (
                 <div className="absolute inset-x-0 z-10 flex items-center" style={{ top: ((nowMin - START_HOUR * 60) / 60) * HOUR_PX }}>
-                  <span className="-ml-1 h-2 w-2 rounded-full bg-rose-500" />
-                  <span className="h-px flex-1 bg-rose-500" />
+                  <span className="-ml-1 h-2 w-2 rounded-full bg-danger" />
+                  <span className="h-px flex-1 bg-danger" />
                 </div>
               )}
             </div>
@@ -191,13 +191,13 @@ export function CalendarPage() {
 
       <div className="mt-4 flex items-center gap-5 text-xs text-muted">
         <span className="flex items-center gap-2">
-          <span className="h-3 w-3 rounded bg-indigo-500/30" style={{ borderLeft: '3px solid #6366f1' }} /> Class
+          <span className="h-3 w-3 rounded bg-accent/25" style={{ borderLeft: '3px solid var(--accent)' }} /> Class
         </span>
         <span className="flex items-center gap-2">
-          <span className="h-3 w-3 rounded border border-dashed border-slate-400" /> Event
+          <span className="h-3 w-3 rounded border border-dashed border-muted" /> Event
         </span>
         <span className="flex items-center gap-2">
-          <span className="h-3 w-5 rounded bg-amber-500/25" /> Deadline
+          <span className="h-3 w-5 rounded bg-warn/25" /> Deadline
         </span>
       </div>
     </>

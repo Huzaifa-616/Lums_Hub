@@ -30,11 +30,11 @@ export function urgencyOf(item: DeadlineItem, state: AppState, now = Date.now())
 }
 
 export const URGENCY_STYLES: Record<Urgency, { text: string; bg: string; dot: string; label: string }> = {
-  overdue: { text: 'text-rose-500', bg: 'bg-rose-500/10', dot: 'bg-rose-500', label: 'Overdue' },
-  critical: { text: 'text-orange-500', bg: 'bg-orange-500/10', dot: 'bg-orange-500', label: 'Due soon' },
-  soon: { text: 'text-amber-500', bg: 'bg-amber-500/10', dot: 'bg-amber-500', label: 'This week' },
-  later: { text: 'text-muted', bg: 'bg-panel-2', dot: 'bg-slate-400', label: 'Later' },
-  done: { text: 'text-emerald-500', bg: 'bg-emerald-500/10', dot: 'bg-emerald-500', label: 'Done' }
+  overdue: { text: 'text-danger', bg: 'bg-danger/10', dot: 'bg-danger', label: 'Overdue' },
+  critical: { text: 'text-danger', bg: 'bg-danger/10', dot: 'bg-danger', label: 'Due soon' },
+  soon: { text: 'text-warn', bg: 'bg-warn/10', dot: 'bg-warn', label: 'This week' },
+  later: { text: 'text-muted', bg: 'bg-panel-2', dot: 'bg-muted', label: 'Later' },
+  done: { text: 'text-ok', bg: 'bg-ok/10', dot: 'bg-ok', label: 'Done' }
 }
 
 export const TYPE_LABEL: Record<ItemType, string> = {

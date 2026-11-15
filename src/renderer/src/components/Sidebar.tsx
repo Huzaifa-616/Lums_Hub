@@ -62,7 +62,8 @@ export function Sidebar() {
   const newGrades = state.grades.filter((g) => !state.user.read[g.id]).length
   const unreadInbox =
     state.emails.filter((e) => e.important && !state.user.read[e.id]).length +
-    state.slack.filter((s) => s.mention && !state.user.read[s.id]).length
+    state.slack.filter((s) => s.mention && !state.user.read[s.id]).length +
+    (state.piazza ?? []).filter((p) => (p.instructor || p.pinned) && !state.user.read[p.id]).length
 
   const lastSync = state.sources
     .map((s) => s.lastSync)
@@ -73,10 +74,10 @@ export function Sidebar() {
   return (
     <aside className="flex w-60 shrink-0 flex-col border-r border-line bg-panel/60">
       <div className="drag flex h-10 items-center gap-2.5 px-5">
-        <div className="flex h-6 w-6 items-center justify-center rounded-lg bg-gradient-to-br from-indigo-500 to-purple-500 text-white">
-          <ListChecks size={14} strokeWidth={2.5} />
+        <div className="flex h-6 w-6 items-center justify-center rounded-md bg-accent font-serif text-[13px] font-bold text-accent-fg">
+          L
         </div>
-        <span className="text-sm font-semibold tracking-tight">LUMS Hub</span>
+        <span className="font-serif text-[15px] font-semibold">LUMS Hub</span>
       </div>
 
       <nav className="mt-4 flex-1 space-y-1 px-3">
@@ -87,7 +88,7 @@ export function Sidebar() {
         <NavItem to="/grades" icon={<GraduationCap size={17} />} label="Grades" badge={newGrades} />
         <NavItem to="/inbox" icon={<Inbox size={17} />} label="Inbox" badge={unreadInbox} />
 
-        <div className="px-3 pt-6 pb-2 text-[11px] font-semibold tracking-wider text-muted uppercase">Courses</div>
+        <div className="px-3 pt-6 pb-2 text-xs font-medium text-muted">Courses</div>
         {state.courses.map((c) => (
           <CourseNav key={c.id} id={c.id} code={c.code} color={c.color} />
         ))}

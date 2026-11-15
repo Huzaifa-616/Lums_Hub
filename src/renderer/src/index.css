@@ -1,27 +1,37 @@
 @import 'tailwindcss';
+@import '@fontsource-variable/source-serif-4';
 
 @custom-variant dark (&:where(.dark, .dark *));
 
+/* Warm, paper-like palette. Light = notebook paper, dark = warm charcoal. */
 :root {
-  --bg: #f6f7fb;
-  --panel: #ffffff;
-  --panel-2: #f1f3f8;
-  --border: #e3e6ee;
-  --fg: #0f172a;
-  --muted: #64748b;
-  --accent: #6366f1;
-  --accent-fg: #ffffff;
+  --bg: #f4f0e8;
+  --panel: #fbf9f4;
+  --panel-2: #efe9de;
+  --border: #e2dacb;
+  --fg: #2a2520;
+  --muted: #7d7266;
+  --accent: #3e6b52; /* forest green */
+  --accent-fg: #fbf9f4;
+  --danger: #b0473a; /* brick */
+  --warn: #a8731f; /* ochre */
+  --ok: #4f7f54; /* sage */
+  --info: #4f7290; /* slate blue */
 }
 
 .dark {
-  --bg: #0b0f17;
-  --panel: #121826;
-  --panel-2: #182032;
-  --border: #222b3d;
-  --fg: #e5e9f2;
-  --muted: #8b95a8;
-  --accent: #818cf8;
-  --accent-fg: #0b0f17;
+  --bg: #1b1916;
+  --panel: #23201c;
+  --panel-2: #2b2823;
+  --border: #36312b;
+  --fg: #ebe5da;
+  --muted: #9d9386;
+  --accent: #93b89d;
+  --accent-fg: #1b1916;
+  --danger: #d9776a;
+  --warn: #d6a45a;
+  --ok: #92b88f;
+  --info: #8fadc6;
 }
 
 @theme inline {
@@ -33,7 +43,12 @@
   --color-muted: var(--muted);
   --color-accent: var(--accent);
   --color-accent-fg: var(--accent-fg);
+  --color-danger: var(--danger);
+  --color-warn: var(--warn);
+  --color-ok: var(--ok);
+  --color-info: var(--info);
   --font-sans: 'Segoe UI Variable Text', 'Segoe UI', system-ui, -apple-system, sans-serif;
+  --font-serif: 'Source Serif 4 Variable', Georgia, 'Times New Roman', serif;
 }
 
 html,
@@ -51,6 +66,12 @@ body {
   user-select: none;
 }
 
+h1,
+h2,
+h3 {
+  font-family: var(--font-serif);
+}
+
 .drag {
   -webkit-app-region: drag;
 }
@@ -62,13 +83,12 @@ body {
   user-select: text;
 }
 
-/* Slim scrollbars */
 ::-webkit-scrollbar {
   width: 10px;
   height: 10px;
 }
 ::-webkit-scrollbar-thumb {
-  background: color-mix(in srgb, var(--muted) 35%, transparent);
+  background: color-mix(in srgb, var(--muted) 30%, transparent);
   border-radius: 999px;
   border: 3px solid transparent;
   background-clip: content-box;
@@ -80,15 +100,13 @@ body {
 @keyframes fade-in {
   from {
     opacity: 0;
-    transform: translateY(4px);
   }
   to {
     opacity: 1;
-    transform: none;
   }
 }
 .animate-in {
-  animation: fade-in 0.18s ease-out;
+  animation: fade-in 0.15s ease-out;
 }
 
 @keyframes spin {
