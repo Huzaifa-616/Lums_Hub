@@ -23,6 +23,13 @@ const api: HubApi = {
   downloadResource: (resource) => ipcRenderer.invoke('hub:downloadResource', resource),
   getInboxDetail: (kind, id) => ipcRenderer.invoke('hub:getInboxDetail', kind, id),
   syncToUsbPhone: (cleanOnly?: boolean) => ipcRenderer.invoke('hub:syncToUsbPhone', cleanOnly),
+  checkForUpdates: (silent?: boolean) => ipcRenderer.invoke('hub:checkForUpdates', silent),
+  installUpdate: (info) => ipcRenderer.invoke('hub:installUpdate', info),
+  onUpdateProgress: (cb) => {
+    const handler = (_e: unknown, p: { percent: number; stage: string }) => cb(p)
+    ipcRenderer.on('update-progress', handler)
+    return () => ipcRenderer.removeListener('update-progress', handler)
+  },
   onStateChanged: (cb) => {
     const handler = (_e: unknown, state: AppState) => cb(state)
     ipcRenderer.on('state-changed', handler)

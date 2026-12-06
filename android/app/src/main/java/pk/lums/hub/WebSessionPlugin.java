@@ -2045,6 +2045,99 @@ public class WebSessionPlugin extends Plugin {
     }
 
     @PluginMethod
+    public void installApkUpdate(PluginCall call) {
+        final String apkUrl = call.getString("url", "");
+        final Activity activity = getActivity();
+        final android.content.Context ctx = getContext();
+        if (apkUrl == null || apkUrl.isEmpty() || activity == null || ctx == null) {
+            call.reject("Missing update URL or activity");
+            return;
+        }
+
+        ioPool.execute(() -> {
+            try {
+                String currentUrl = apkUrl;
+                HttpURLConnection conn = null;
+                for (int hop = 0; hop < 6; hop++) {
+                    conn = (HttpURLConnection) new URL(currentUrl).openConnection();
+                    conn.setInstanceFollowRedirects(false);
+                    conn.setConnectTimeout(15_000);
+                    conn.setReadTimeout(30_000);
+                    conn.setRequestProperty("User-Agent", "LUMS-Hub-Updater");
+                    int code = conn.getResponseCode();
+                    if (code >= 300 && code < 400) {
+                        String loc = conn.getHeaderField("Location");
+                        conn.disconnect();
+                        if (loc == null || loc.isEmpty()) throw new Exception("Empty redirect");
+                        currentUrl = new URL(new URL(currentUrl), loc).toString();
+                        continue;
+                    }
+                    if (code != 200) {
+                        conn.disconnect();
+                        throw new Exception("Download HTTP " + code);
+                    }
+                    break;
+                }
+                if (conn == null) throw new Exception("Connection failed");
+
+                long total = conn.getContentLengthLong();
+                File outFile = new File(ctx.getCacheDir(), "LUMS-Hub-update.apk");
+                try (InputStream is = conn.getInputStream();
+                     java.io.FileOutputStream fos = new java.io.FileOutputStream(outFile)) {
+                    byte[] buf = new byte[16 * 1024];
+                    long readTotal = 0L;
+                    int lastPct = -1;
+                    int n;
+                    while ((n = is.read(buf)) != -1) {
+                        fos.write(buf, 0, n);
+                        readTotal += n;
+                        if (total > 0) {
+                            int pct = (int) Math.min(99L, Math.round((readTotal * 100.0) / total));
+                            if (pct != lastPct) {
+                                lastPct = pct;
+                                final int reportPct = pct;
+                                mainHandler.post(() -> {
+                                    try {
+                                        if (getBridge() != null && getBridge().getWebView() != null) {
+                                            getBridge().getWebView().evaluateJavascript(
+                                                "window.dispatchEvent(new CustomEvent('lumshub:update-progress', { detail: { percent: "
+                                                    + reportPct + ", stage: 'Downloading update… " + reportPct + "%' } }));",
+                                                null
+                                            );
+                                        }
+                                    } catch (Throwable ignored) {}
+                                });
+                            }
+                        }
+                    }
+                    fos.flush();
+                } finally {
+                    conn.disconnect();
+                }
+
+                mainHandler.post(() -> {
+                    try {
+                        if (getBridge() != null && getBridge().getWebView() != null) {
+                            getBridge().getWebView().evaluateJavascript(
+                                "window.dispatchEvent(new CustomEvent('lumshub:update-progress', { detail: { percent: 100, stage: 'Tap Update to finish!' } }));",
+                                null
+                            );
+                        }
+                        MainActivity.installOrRequestApk(activity, outFile);
+                    } catch (Throwable ignored) {}
+                });
+
+                JSObject out = new JSObject();
+                out.put("ok", true);
+                out.put("message", "Tap 'Update' in the Android prompt — all your accounts & courses stay saved!");
+                call.resolve(out);
+            } catch (Throwable err) {
+                call.reject(err.getMessage() != null ? err.getMessage() : "APK download failed");
+            }
+        });
+    }
+
+    @PluginMethod
     public void setSystemBarTheme(PluginCall call) {
         final String topColor = call.getString("topColor", "#fafafa");
         final String bottomColor = call.getString("bottomColor", "#ffffff");

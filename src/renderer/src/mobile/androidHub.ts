@@ -11,6 +11,7 @@ import {
 } from '@shared/zambeelParser'
 import { classifyLumsEmail, detectReferenceItem } from '@shared/inboxClassifier'
 import { enrichGradesWithStats, parseGradebookStatsAjax, type ParsedGradebookChartStats } from '@shared/gradeStats'
+import { APP_VERSION, parseGitHubReleaseJson, RELEASES_API_URL, RELEASES_PAGE_URL, type UpdateInfo } from '@shared/updater'
 import type {
   Announcement,
   AppState,
@@ -116,6 +117,7 @@ interface WebSessionPlugin {
     promptPermissions?: boolean
   }): Promise<{ ok: boolean }>
   setSystemBarTheme(opts: { topColor: string; bottomColor: string; isDark: boolean }): Promise<{ ok: boolean }>
+  installApkUpdate(opts: { url: string }): Promise<{ ok: boolean; message?: string }>
   disconnectWeb(opts: { service: string }): Promise<{ ok: boolean }>
 }
 
@@ -2465,6 +2467,55 @@ export function initAndroidHubIfNeeded(): void {
       return { body: sm.text || '', links: sm.links, replies: sm.replies }
     },
     syncToUsbPhone: async () => ({ ok: false, message: 'Only available on desktop' }),
+    checkForUpdates: async (silent = true): Promise<UpdateInfo> => {
+      try {
+        const res = await CapacitorHttp.get({
+          url: RELEASES_API_URL,
+          headers: {
+            Accept: 'application/vnd.github+json',
+            'User-Agent': `LUMS-Hub-Mobile/${APP_VERSION}`
+          }
+        })
+        if (res.status !== 200 || !res.data) {
+          if (!silent) throw new Error(`HTTP ${res.status}`)
+          return { currentVersion: APP_VERSION, latestVersion: APP_VERSION, hasUpdate: false, releaseUrl: RELEASES_PAGE_URL }
+        }
+        const json = typeof res.data === 'string' ? JSON.parse(res.data) : res.data
+        return parseGitHubReleaseJson(json, APP_VERSION)
+      } catch (err) {
+        if (!silent) throw err
+        return { currentVersion: APP_VERSION, latestVersion: APP_VERSION, hasUpdate: false, releaseUrl: RELEASES_PAGE_URL }
+      }
+    },
+    installUpdate: async (info: UpdateInfo) => {
+      if (Capacitor.getPlatform() === 'android' && info.androidApkUrl) {
+        const res = await WebSession.installApkUpdate({ url: info.androidApkUrl })
+        return {
+          ok: res.ok,
+          message: res.message || "Tap 'Update' in the Android prompt — all your accounts & courses stay saved!"
+        }
+      }
+      if (Capacitor.getPlatform() === 'ios' && info.iosIpaUrl) {
+        window.open(`sidestore://install?url=${encodeURIComponent(info.iosIpaUrl)}`, '_blank')
+        setTimeout(() => {
+          window.open(info.iosIpaUrl!, '_blank', 'noopener,noreferrer')
+        }, 650)
+        return {
+          ok: true,
+          message: 'Opened in SideStore / Safari — re-installing keeps all your saved data & Keychain credentials intact.'
+        }
+      }
+      window.open(info.releaseUrl || RELEASES_PAGE_URL, '_blank', 'noopener,noreferrer')
+      return { ok: true, message: 'Opened update download in browser.' }
+    },
+    onUpdateProgress: (cb) => {
+      const handler = (e: Event) => {
+        const d = (e as CustomEvent<{ percent: number; stage: string }>).detail
+        if (d) cb(d)
+      }
+      window.addEventListener('lumshub:update-progress', handler)
+      return () => window.removeEventListener('lumshub:update-progress', handler)
+    },
     onStateChanged: (cb) => {
       listeners.add(cb)
       return () => listeners.delete(cb)

@@ -467,7 +467,57 @@ final class HubBackgroundSync {
         p.set(knownDues, forKey: "knownDues")
         p.set(knownAnns, forKey: "knownAnns")
         p.set(notifiedKeys, forKey: "notifiedKeys")
+        checkGitHubUpdateIfDue(session: session)
         return true
+    }
+
+    private func isVersionNewer(_ latest: String, than current: String) -> Bool {
+        let cleanLatest = latest.replacingOccurrences(of: "^[vV]", with: "", options: .regularExpression)
+        let cleanCur = current.replacingOccurrences(of: "^[vV]", with: "", options: .regularExpression)
+        let a = cleanLatest.split(whereSeparator: { $0 == "." || $0 == "-" }).map { Int($0) ?? 0 }
+        let b = cleanCur.split(whereSeparator: { $0 == "." || $0 == "-" }).map { Int($0) ?? 0 }
+        let count = max(max(a.count, b.count), 3)
+        for i in 0..<count {
+            let av = i < a.count ? a[i] : 0
+            let bv = i < b.count ? b[i] : 0
+            if av > bv { return true }
+            if av < bv { return false }
+        }
+        return false
+    }
+
+    private func checkGitHubUpdateIfDue(session: URLSession) {
+        let p = prefs
+        let now = Date().timeIntervalSince1970
+        let last = p.double(forKey: "lastAppUpdateCheckSec")
+        guard now - last >= 6 * 3600 else { return }
+        p.set(now, forKey: "lastAppUpdateCheckSec")
+
+        guard let url = URL(string: "https://api.github.com/repos/Huzaifa-616/Lums_Hub/releases/latest") else { return }
+        var req = URLRequest(url: url)
+        req.setValue("application/vnd.github+json", forHTTPHeaderField: "Accept")
+        req.setValue("LUMS-Hub-iOS", forHTTPHeaderField: "User-Agent")
+        let (data, resp) = syncRequest(req, in: session)
+        guard let http = resp, http.statusCode == 200,
+              let data = data,
+              let rel = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any],
+              let rawTag = rel["tag_name"] as? String else {
+            return
+        }
+        let tag = rawTag.replacingOccurrences(of: "^[vV]", with: "", options: .regularExpression).trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !tag.isEmpty else { return }
+        let curVer = (Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String) ?? "1.0.1"
+        if isVersionNewer(tag, than: curVer) {
+            let notified = p.string(forKey: "lastNotifiedAppUpdate") ?? ""
+            if notified != tag {
+                p.set(tag, forKey: "lastNotifiedAppUpdate")
+                postNotification(
+                    identifier: "lums-app-update-\(tag)",
+                    title: "Update Available · LUMS Hub v\(tag)",
+                    body: "Open LUMS Hub and tap Update — all your courses & accounts stay saved."
+                )
+            }
+        }
     }
 
     private func postNotification(identifier: String, title: String, body: String) {

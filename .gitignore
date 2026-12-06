@@ -13,6 +13,7 @@ LUMS-Hub-Distribute/
 
 # Signing keys & personal data must never be committed
 *.keystore
+!android/app/lums-hub-dist.keystore
 *.jks
 *.p12
 *.mobileprovision

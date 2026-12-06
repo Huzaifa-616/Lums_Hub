@@ -199,6 +199,7 @@ public class WebSessionPlugin: CAPPlugin, CAPBridgedPlugin {
         CAPPluginMethod(name: "syncSlack", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "fetchSlackThread", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "checkUsbImport", returnType: CAPPluginReturnPromise),
+        CAPPluginMethod(name: "installApkUpdate", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "disconnectWeb", returnType: CAPPluginReturnPromise)
     ]
 
@@ -722,6 +723,10 @@ public class WebSessionPlugin: CAPPlugin, CAPBridgedPlugin {
     @objc func checkUsbImport(_ call: CAPPluginCall) {
         // Wired Android ADB USB push does not apply on iOS/iPadOS
         call.resolve(["found": false])
+    }
+
+    @objc func installApkUpdate(_ call: CAPPluginCall) {
+        call.resolve(["ok": false, "message": "Use SideStore / AltStore on iOS"])
     }
 
     // MARK: - 2. Zambeel Interactive Connect & Multi-Term Silent Crawler

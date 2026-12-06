@@ -279,6 +279,8 @@ export interface NewTodo {
   description?: string
 }
 
+import type { UpdateInfo } from './updater'
+
 /** API exposed to the UI through the preload script (window.hub). */
 export interface HubApi {
   getState(): Promise<AppState>
@@ -302,5 +304,8 @@ export interface HubApi {
   downloadResource(resource: CourseResource): Promise<string | null>
   getInboxDetail(kind: 'email' | 'piazza' | 'slack', id: string): Promise<InboxDetail>
   syncToUsbPhone(cleanOnly?: boolean): Promise<{ ok: boolean; message: string }>
+  checkForUpdates(silent?: boolean): Promise<UpdateInfo>
+  installUpdate(info: UpdateInfo): Promise<{ ok: boolean; message: string }>
+  onUpdateProgress(cb: (progress: { percent: number; stage: string }) => void): () => void
   onStateChanged(cb: (state: AppState) => void): () => void
 }

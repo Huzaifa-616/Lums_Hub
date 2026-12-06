@@ -30,7 +30,7 @@ function BrandMark({ size = 24 }: { size?: number }) {
 }
 
 function useNavCounts() {
-  const { state } = useHub()
+  const { state, updateInfo } = useHub()
   const week = Date.now() + 7 * 24 * 3600_000
   const dueSoon = state.items.filter((i) => !i.isReference && !isItemDone(i, state) && new Date(i.due).getTime() < week).length
   const unreadInbox =
@@ -43,13 +43,14 @@ function useNavCounts() {
     .sort()
     .pop()
   const hasAuthAlert = state.sources.some(needsReconnect)
-  return { dueSoon, unreadInbox, lastSync, hasAuthAlert }
+  const hasAppUpdate = !!updateInfo?.hasUpdate
+  return { dueSoon, unreadInbox, lastSync, hasAuthAlert, hasAppUpdate }
 }
 
 /** Frameless Linear-style Desktop & iPad Left Rail (`220px`). */
 export function DesktopRail({ onOpenSearch }: { onOpenSearch?: () => void }) {
   const { state, route, navigate, sync, syncing, isDark, toggleTheme } = useHub()
-  const { dueSoon, unreadInbox, lastSync, hasAuthAlert } = useNavCounts()
+  const { dueSoon, unreadInbox, lastSync, hasAuthAlert, hasAppUpdate } = useNavCounts()
   const isMacDesktop = typeof window !== 'undefined' && window.hubPlatform === 'darwin'
   const isAppleKeys =
     isMacDesktop || (typeof navigator !== 'undefined' && /Mac|iPhone|iPad|iPod/i.test(navigator.platform || navigator.userAgent))
@@ -158,10 +159,12 @@ export function DesktopRail({ onOpenSearch }: { onOpenSearch?: () => void }) {
               'relative flex h-7 w-7 items-center justify-center rounded-lg transition',
               route === '/settings' ? 'bg-panel text-fg shadow-2xs' : 'text-muted hover:bg-panel hover:text-fg'
             )}
-            title={hasAuthAlert ? 'Account needs reconnect — open Settings' : 'Settings'}
+            title={hasAuthAlert ? 'Account needs reconnect — open Settings' : hasAppUpdate ? 'Update available' : 'Settings'}
           >
             <SettingsIcon size={14} />
-            {hasAuthAlert && <span className="absolute top-1 right-1 h-1.5 w-1.5 rounded-full bg-danger" />}
+            {(hasAuthAlert || hasAppUpdate) && (
+              <span className={cn('absolute top-1 right-1 h-1.5 w-1.5 rounded-full', hasAuthAlert ? 'bg-danger' : 'bg-ok')} />
+            )}
           </button>
         </div>
       </div>
@@ -212,7 +215,7 @@ function mobileTitleFor(route: Route): string {
 /** Crisp Native Mobile Top Header + Edge-to-Edge Docked Bottom Tab Bar. */
 export function PhoneNav({ onOpenSearch }: { onOpenSearch?: () => void }) {
   const { route, navigate, sync, syncing, isDark, toggleTheme } = useHub()
-  const { dueSoon, unreadInbox, hasAuthAlert } = useNavCounts()
+  const { dueSoon, unreadInbox, hasAuthAlert, hasAppUpdate } = useNavCounts()
   const [keyboardOpen, setKeyboardOpen] = useState(() => !!(window as any).__lumsImeOpen)
 
   useEffect(() => {
@@ -293,7 +296,9 @@ export function PhoneNav({ onOpenSearch }: { onOpenSearch?: () => void }) {
             aria-label="Settings"
           >
             <SettingsIcon size={18} />
-            {hasAuthAlert && <span className="absolute top-1.5 right-1.5 h-2 w-2 rounded-full bg-danger" />}
+            {(hasAuthAlert || hasAppUpdate) && (
+              <span className={cn('absolute top-1.5 right-1.5 h-2 w-2 rounded-full', hasAuthAlert ? 'bg-danger' : 'bg-ok')} />
+            )}
           </button>
         </div>
       </header>

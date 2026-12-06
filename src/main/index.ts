@@ -16,6 +16,8 @@ import { PiazzaSource } from './sources/piazza'
 import { SlackSource } from './sources/slack'
 import { ZambeelSource } from './sources/zambeel'
 import { Store } from './store'
+import { checkDesktopUpdate, installDesktopUpdate } from './updater'
+import type { UpdateInfo } from '../shared/updater'
 
 app.setAppUserModelId('pk.lums.hub') // needed for Windows notifications
 app.setName('LUMS Hub')
@@ -271,6 +273,18 @@ app.whenReady().then(async () => {
     broadcast()
     return detail
   })
+  ipcMain.handle('hub:checkForUpdates', (_e, silent = true) => {
+    return checkDesktopUpdate(store, () => showWindow('/today'), silent)
+  })
+  ipcMain.handle('hub:installUpdate', (_e, info: UpdateInfo) => {
+    return installDesktopUpdate(
+      info,
+      (percent, stage) => win?.webContents.send('update-progress', { percent, stage }),
+      () => {
+        quitting = true
+      }
+    )
+  })
   const ensureShortcuts = (force = false): boolean => {
     if (process.platform !== 'win32') return false
     try {
@@ -511,6 +525,8 @@ app.whenReady().then(async () => {
     notifier.start()
     scheduleSync()
     doSync()
+    setTimeout(() => void checkDesktopUpdate(store, () => showWindow('/today'), true), 8_000)
+    setInterval(() => void checkDesktopUpdate(store, () => showWindow('/today'), true), 6 * 3600_000)
     powerMonitor.on('resume', () => {
       setTimeout(() => void doSync(), 3500)
     })

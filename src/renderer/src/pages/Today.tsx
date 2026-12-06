@@ -6,6 +6,7 @@ import {
   BookOpen,
   CheckCircle2,
   Clock,
+  Download,
   Hash,
   Loader2,
   Mail,
@@ -26,7 +27,7 @@ import { isAndroidMobileRuntime, isIosMobileRuntime } from '@/mobile/androidHub'
 import { cn, feedTime, fmtClock, greeting, isItemDone, minutesOf, needsReconnect, pct } from '@/lib/utils'
 
 export function TodayPage() {
-  const { state, navigate, course, markRead, connect } = useHub()
+  const { state, navigate, course, markRead, connect, updateInfo, updatingApp, updateProgress, updateStatusMsg, triggerAppUpdate } = useHub()
   const [addTodoOpen, setAddTodoOpen] = useState(false)
   const [connectSheet, setConnectSheet] = useState<'lms' | 'zambeel' | 'piazza' | 'slack' | null>(null)
   const [connectingId, setConnectingId] = useState<SourceId | null>(null)
@@ -146,6 +147,48 @@ export function TodayPage() {
           <Plus size={14} /> New to-do
         </Button>
       </div>
+
+      {/* 1-Click App Update Banner whenever a newer GitHub Release tag is published */}
+      {updateInfo?.hasUpdate && (
+        <div className="rounded-2xl border border-fg/20 bg-panel px-4 py-3 shadow-xs">
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <div className="flex min-w-0 items-center gap-3">
+              <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-xl bg-accent text-accent-fg">
+                {updatingApp ? <Loader2 size={14} className="spin" /> : <Download size={14} />}
+              </span>
+              <div className="min-w-0">
+                <div className="text-xs font-semibold text-fg">
+                  LUMS Hub v{updateInfo.latestVersion} is available
+                </div>
+                <div className="truncate text-[11px] text-muted">
+                  {updateProgress
+                    ? updateProgress.stage
+                    : updateStatusMsg || 'All your accounts, courses & data stay saved'}
+                </div>
+              </div>
+            </div>
+            <Button
+              size="sm"
+              variant="primary"
+              disabled={updatingApp}
+              onClick={triggerAppUpdate}
+              className="h-8 px-3.5 text-xs"
+            >
+              {updatingApp
+                ? `${updateProgress?.percent ?? 0}%`
+                : 'Update now'}
+            </Button>
+          </div>
+          {updatingApp && updateProgress && (
+            <div className="mt-2.5 h-1.5 w-full overflow-hidden rounded-full bg-panel-2">
+              <div
+                className="h-full rounded-full bg-accent transition-all duration-200"
+                style={{ width: `${Math.max(4, updateProgress.percent)}%` }}
+              />
+            </div>
+          )}
+        </div>
+      )}
 
       {/* 1-Tap Reconnect Banner whenever any account's 2FA / web session expires */}
       {expiredSources.length > 0 && (

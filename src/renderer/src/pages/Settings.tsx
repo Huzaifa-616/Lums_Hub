@@ -3,6 +3,7 @@ import {
   BellRing,
   BookOpen,
   Calendar,
+  Download,
   Hash,
   Loader2,
   Mail,
@@ -59,9 +60,22 @@ const SOURCE_META: Record<string, { icon: ReactNode; desc: string }> = {
 const REMINDER_OPTIONS = [1, 3, 6, 12, 24, 48]
 
 export function SettingsPage() {
-  const { state, updateSettings, connect, disconnect } = useHub()
+  const {
+    state,
+    updateSettings,
+    connect,
+    disconnect,
+    appVersion,
+    updateInfo,
+    updatingApp,
+    updateProgress,
+    updateStatusMsg,
+    checkForUpdates,
+    triggerAppUpdate
+  } = useHub()
   const s = state.settings
   const [busyId, setBusyId] = useState<SourceId | null>(null)
+  const [checkingUpdate, setCheckingUpdate] = useState(false)
   const [connectSheet, setConnectSheet] = useState<'lms' | 'zambeel' | 'piazza' | 'slack' | null>(null)
   const [usbBusy, setUsbBusy] = useState(false)
   const [usbStatus, setUsbStatus] = useState<{ ok: boolean; message: string } | null>(null)
@@ -369,7 +383,59 @@ export function SettingsPage() {
           </Section>
         )}
 
-        <p className="pb-2 text-center text-[11px] text-muted">LUMS Hub · Local only</p>
+        <Section title="Software Update" icon={<Download size={14} />}>
+          <Row
+            title={
+              updateInfo?.hasUpdate
+                ? `LUMS Hub v${updateInfo.latestVersion} is available`
+                : `LUMS Hub v${appVersion}`
+            }
+            hint={
+              updateProgress
+                ? updateProgress.stage
+                : updateStatusMsg ||
+                  (updateInfo?.hasUpdate
+                    ? '1-click update — all your accounts, courses & settings stay saved'
+                    : 'Automatic update notifications are enabled')
+            }
+          >
+            {updateInfo?.hasUpdate ? (
+              <Button size="sm" variant="primary" disabled={updatingApp} onClick={triggerAppUpdate}>
+                {updatingApp ? (
+                  <>
+                    <Loader2 size={13} className="spin" /> {updateProgress?.percent ?? 0}%
+                  </>
+                ) : (
+                  'Update now'
+                )}
+              </Button>
+            ) : (
+              <Button
+                size="sm"
+                variant="default"
+                disabled={checkingUpdate}
+                onClick={async () => {
+                  setCheckingUpdate(true)
+                  try {
+                    await checkForUpdates(false)
+                  } finally {
+                    setCheckingUpdate(false)
+                  }
+                }}
+              >
+                {checkingUpdate ? (
+                  <>
+                    <Loader2 size={13} className="spin" /> Checking…
+                  </>
+                ) : (
+                  'Check for updates'
+                )}
+              </Button>
+            )}
+          </Row>
+        </Section>
+
+        <p className="pb-2 text-center text-[11px] text-muted">LUMS Hub v{appVersion} · Local only</p>
       </div>
 
       {connectSheet && <ConnectSheet source={connectSheet} onClose={() => setConnectSheet(null)} />}

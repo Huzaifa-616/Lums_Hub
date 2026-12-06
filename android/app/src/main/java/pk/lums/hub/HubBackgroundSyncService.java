@@ -472,7 +472,70 @@ public class HubBackgroundSyncService extends JobService {
             .putString("knownAnnsJson", knownAnns.toString())
             .putString("notifiedJson", notifiedKeys.toString())
             .apply();
+
+        checkGitHubAppUpdateIfDue(ctx, sp);
         return true;
+    }
+
+    private static boolean isVersionNewer(String latest, String current) {
+        String[] a = latest.replaceFirst("^[vV]", "").split("[.-]");
+        String[] b = current.replaceFirst("^[vV]", "").split("[.-]");
+        int len = Math.max(Math.max(a.length, b.length), 3);
+        for (int i = 0; i < len; i++) {
+            int av = 0;
+            int bv = 0;
+            try { if (i < a.length) av = Integer.parseInt(a[i]); } catch (Exception ignored) {}
+            try { if (i < b.length) bv = Integer.parseInt(b[i]); } catch (Exception ignored) {}
+            if (av > bv) return true;
+            if (av < bv) return false;
+        }
+        return false;
+    }
+
+    private static void checkGitHubAppUpdateIfDue(Context ctx, SharedPreferences sp) {
+        try {
+            long now = System.currentTimeMillis();
+            long lastCheck = sp.getLong("lastAppUpdateCheckMs", 0L);
+            if (now - lastCheck < 6 * 3600_000L) return;
+            sp.edit().putLong("lastAppUpdateCheckMs", now).apply();
+
+            HttpURLConnection conn = (HttpURLConnection) new URL(
+                "https://api.github.com/repos/Huzaifa-616/Lums_Hub/releases/latest"
+            ).openConnection();
+            conn.setConnectTimeout(8_000);
+            conn.setReadTimeout(8_000);
+            conn.setRequestProperty("Accept", "application/vnd.github+json");
+            conn.setRequestProperty("User-Agent", "LUMS-Hub-Android");
+            if (conn.getResponseCode() != 200) {
+                conn.disconnect();
+                return;
+            }
+            StringBuilder sb = new StringBuilder();
+            try (InputStream is = conn.getInputStream();
+                 BufferedReader br = new BufferedReader(new InputStreamReader(is, StandardCharsets.UTF_8))) {
+                String line;
+                while ((line = br.readLine()) != null) sb.append(line);
+            }
+            conn.disconnect();
+
+            JSONObject rel = new JSONObject(sb.toString());
+            String tag = rel.optString("tag_name", "").replaceFirst("^[vV]", "").trim();
+            if (tag.isEmpty()) return;
+
+            String curVer = ctx.getPackageManager().getPackageInfo(ctx.getPackageName(), 0).versionName;
+            if (curVer != null && isVersionNewer(tag, curVer)) {
+                String notifiedVer = sp.getString("lastNotifiedAppUpdate", "");
+                if (!tag.equals(notifiedVer)) {
+                    sp.edit().putString("lastNotifiedAppUpdate", tag).apply();
+                    postNotification(
+                        ctx,
+                        7199,
+                        "Update Available · LUMS Hub v" + tag,
+                        "Open LUMS Hub and tap Update — all your courses & accounts stay saved."
+                    );
+                }
+            }
+        } catch (Throwable ignored) {}
     }
 
     private static void postNotification(Context ctx, int notifId, String title, String body) {

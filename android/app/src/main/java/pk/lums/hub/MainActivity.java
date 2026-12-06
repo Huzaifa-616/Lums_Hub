@@ -25,16 +25,48 @@ import androidx.core.view.WindowInsetsCompat;
 import androidx.core.view.WindowInsetsControllerCompat;
 import com.getcapacitor.BridgeActivity;
 
+import android.content.Intent;
+import android.net.Uri;
+import android.provider.Settings;
+import androidx.core.content.FileProvider;
+import java.io.File;
 import java.lang.ref.WeakReference;
 
 public class MainActivity extends BridgeActivity {
     private static final String PREFS_UI = "lums_hub_ui_theme";
     private static WeakReference<MainActivity> activeInstanceRef = new WeakReference<>(null);
+    private static volatile File pendingApkFile = null;
     private Boolean lastImeOpen = null;
 
     @Nullable
     public static MainActivity getActiveInstance() {
         return activeInstanceRef.get();
+    }
+
+    public static void installOrRequestApk(Activity activity, File apkFile) {
+        if (activity == null || apkFile == null || !apkFile.exists()) return;
+        try {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && !activity.getPackageManager().canRequestPackageInstalls()) {
+                pendingApkFile = apkFile;
+                Intent permIntent = new Intent(
+                    Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES,
+                    Uri.parse("package:" + activity.getPackageName())
+                );
+                activity.startActivity(permIntent);
+                return;
+            }
+            launchApkViewer(activity, apkFile);
+        } catch (Throwable ignored) {}
+    }
+
+    private static void launchApkViewer(Activity activity, File apkFile) {
+        try {
+            Uri uri = FileProvider.getUriForFile(activity, activity.getPackageName() + ".fileprovider", apkFile);
+            Intent intent = new Intent(Intent.ACTION_VIEW);
+            intent.setDataAndType(uri, "application/vnd.android.package-archive");
+            intent.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION | Intent.FLAG_ACTIVITY_NEW_TASK);
+            activity.startActivity(intent);
+        } catch (Throwable ignored) {}
     }
 
     /**
@@ -185,6 +217,13 @@ public class MainActivity extends BridgeActivity {
         super.onResume();
         activeInstanceRef = new WeakReference<>(this);
         try {
+            File pending = pendingApkFile;
+            if (pending != null && pending.exists()) {
+                if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O || getPackageManager().canRequestPackageInstalls()) {
+                    pendingApkFile = null;
+                    launchApkViewer(this, pending);
+                }
+            }
             SharedPreferences bgSp = getSharedPreferences(HubBackgroundSyncService.PREFS_NAME, Context.MODE_PRIVATE);
             boolean enabled = bgSp.getBoolean("enabled", false);
             String u = bgSp.getString("lmsUser", "");

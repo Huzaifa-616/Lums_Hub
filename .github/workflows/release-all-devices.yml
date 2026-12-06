@@ -29,6 +29,7 @@ jobs:
       - name: Install dependencies
         shell: bash
         run: npm ci --no-audit --no-fund || npm install --no-audit --no-fund
+      - run: node scripts/stamp-version.mjs "${{ github.ref_name }}"
       - run: npm run build
       - run: npx electron-builder --win --publish never
         env:
@@ -49,6 +50,7 @@ jobs:
           node-version: ${{ env.NODE_VERSION }}
       - name: Install dependencies
         run: npm ci --no-audit --no-fund || npm install --no-audit --no-fund
+      - run: node scripts/stamp-version.mjs "${{ github.ref_name }}"
       - run: npm run build
       - name: Build universal .dmg (ad-hoc signed)
         run: npx electron-builder --mac --universal --publish never -c.mac.identity=-
@@ -76,6 +78,7 @@ jobs:
           java-version: '21'
       - name: Install dependencies
         run: npm ci --no-audit --no-fund || npm install --no-audit --no-fund
+      - run: node scripts/stamp-version.mjs "${{ github.ref_name }}"
       - run: npm run build
       - run: npx cap sync android
       - name: Use stable signing key (optional)
@@ -108,6 +111,7 @@ jobs:
           node-version: ${{ env.NODE_VERSION }}
       - name: Install dependencies
         run: npm ci --no-audit --no-fund || npm install --no-audit --no-fund
+      - run: node scripts/stamp-version.mjs "${{ github.ref_name }}"
       - run: npm run build
       - run: npx cap sync ios
       - name: Build unsigned .ipa

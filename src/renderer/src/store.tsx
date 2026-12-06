@@ -11,6 +11,7 @@ import type {
   ThemeMode
 } from '@shared/types'
 import { resolveThemeSpec } from '@shared/themes'
+import { APP_VERSION, type UpdateInfo } from '@shared/updater'
 import { initAndroidHubIfNeeded, isAndroidMobileRuntime, syncAndroidSystemBars } from '@/mobile/androidHub'
 
 initAndroidHubIfNeeded()
@@ -48,6 +49,13 @@ interface HubContextValue {
   course(id?: string): Course | undefined
   isDark: boolean
   toggleTheme(): void
+  appVersion: string
+  updateInfo: UpdateInfo | null
+  updatingApp: boolean
+  updateProgress: { percent: number; stage: string } | null
+  updateStatusMsg: string | null
+  checkForUpdates(silent?: boolean): Promise<UpdateInfo>
+  triggerAppUpdate(): Promise<void>
 }
 
 const HubContext = createContext<HubContextValue | null>(null)
@@ -58,6 +66,10 @@ export function HubProvider({ children }: { children: ReactNode }) {
   const [state, setState] = useState<AppState | null>(null)
   const [route, setRoute] = useState<Route>('/today')
   const [syncing, setSyncing] = useState(false)
+  const [updateInfo, setUpdateInfo] = useState<UpdateInfo | null>(null)
+  const [updatingApp, setUpdatingApp] = useState(false)
+  const [updateProgress, setUpdateProgress] = useState<{ percent: number; stage: string } | null>(null)
+  const [updateStatusMsg, setUpdateStatusMsg] = useState<string | null>(null)
   const [systemDark, setSystemDark] = useState(() => window.matchMedia('(prefers-color-scheme: dark)').matches)
   const isAndroid = isAndroidMobileRuntime()
 
@@ -80,6 +92,47 @@ export function HubProvider({ children }: { children: ReactNode }) {
       setSyncing(false)
     }
   }, [])
+
+  const checkForUpdates = useCallback(async (silent = true): Promise<UpdateInfo> => {
+    const info = await window.hub.checkForUpdates(silent)
+    setUpdateInfo(info)
+    if (!silent) {
+      setUpdateStatusMsg(info.hasUpdate ? `Update v${info.latestVersion} is ready to install!` : `You're on the latest version (v${info.currentVersion}).`)
+    }
+    return info
+  }, [])
+
+  const triggerAppUpdate = useCallback(async () => {
+    const target = updateInfo ?? (await checkForUpdates(false))
+    if (!target.hasUpdate) return
+    setUpdatingApp(true)
+    setUpdateStatusMsg(null)
+    setUpdateProgress({ percent: 1, stage: 'Starting download…' })
+    try {
+      const res = await window.hub.installUpdate(target)
+      setUpdateStatusMsg(res.message)
+    } catch (err) {
+      setUpdateStatusMsg(err instanceof Error ? err.message : String(err))
+    } finally {
+      setUpdatingApp(false)
+      setUpdateProgress(null)
+    }
+  }, [updateInfo, checkForUpdates])
+
+  useEffect(() => {
+    const offProgress = window.hub.onUpdateProgress((p) => setUpdateProgress(p))
+    const initTimer = setTimeout(() => {
+      void checkForUpdates(true).catch(() => undefined)
+    }, 3500)
+    const periodicTimer = setInterval(() => {
+      void checkForUpdates(true).catch(() => undefined)
+    }, 6 * 3600_000)
+    return () => {
+      offProgress()
+      clearTimeout(initTimer)
+      clearInterval(periodicTimer)
+    }
+  }, [checkForUpdates])
 
   useEffect(() => {
     window.hub.getState().then((initial) => {
@@ -225,9 +278,16 @@ export function HubProvider({ children }: { children: ReactNode }) {
       },
       course: (id) => (id ? courseMap.get(id) : undefined),
       isDark,
-      toggleTheme
+      toggleTheme,
+      appVersion: APP_VERSION,
+      updateInfo,
+      updatingApp,
+      updateProgress,
+      updateStatusMsg,
+      checkForUpdates,
+      triggerAppUpdate
     }
-  }, [state, route, syncing, sync, isDark, toggleTheme])
+  }, [state, route, syncing, sync, isDark, toggleTheme, updateInfo, updatingApp, updateProgress, updateStatusMsg, checkForUpdates, triggerAppUpdate])
 
   if (!value) {
     return (
