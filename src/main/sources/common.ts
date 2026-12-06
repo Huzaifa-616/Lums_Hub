@@ -15,22 +15,22 @@ export function partition(id: string): Session {
 export async function persistSessionCookies(ses: Session, domainSubstring: string): Promise<void> {
   try {
     const cookies = await ses.cookies.get({})
-    const exp = Math.floor(Date.now() / 1000) + 30 * 24 * 3600
+    const exp = Math.floor(Date.now() / 1000) + 90 * 24 * 3600
     for (const c of cookies) {
       if (!c.domain || !c.domain.includes(domainSubstring)) continue
       if (c.session || !c.expirationDate) {
         const host = c.domain.replace(/^\./, '')
-        const url = `http${c.secure ? 's' : ''}://${host}${c.path || '/'}`
+        const url = `https://${host}${c.path || '/'}`
         await ses.cookies
           .set({
             url,
             name: c.name,
             value: c.value,
             domain: c.hostOnly ? undefined : c.domain,
-            path: c.path,
+            path: c.path || '/',
             secure: c.secure,
             httpOnly: c.httpOnly,
-            sameSite: c.sameSite,
+            sameSite: c.sameSite === 'unspecified' ? undefined : c.sameSite,
             expirationDate: exp
           })
           .catch(() => undefined)
@@ -139,9 +139,13 @@ export function silentSignIn(opts: { partitionId: string; url: string; check: Au
 
 export class AuthError extends Error {}
 
-/** GET a JSON document using the signed-in session's cookies. */
+/** GET a JSON document using the signed-in session's cookies (always bypassing HTTP cache). */
 export async function getJson<T = any>(ses: Session, url: string): Promise<T> {
-  const res = await ses.fetch(url, { credentials: 'include', headers: { Accept: 'application/json' } })
+  const res = await ses.fetch(url, {
+    credentials: 'include',
+    cache: 'no-store',
+    headers: { Accept: 'application/json', 'Cache-Control': 'no-cache' }
+  })
   const type = res.headers.get('content-type') ?? ''
   if (res.status === 401 || res.status === 403) throw new AuthError(`Not signed in (${res.status})`)
   if (!res.ok) throw new Error(`HTTP ${res.status} for ${new URL(url).pathname}`)
@@ -175,25 +179,49 @@ export function courseIdFor(code: { key: string } | null, fallback: string): str
   return code ? `course:${code.key}` : `course:${fallback}`
 }
 
+export function cleanInstructor(raw: string | undefined | null): string | undefined {
+  if (!raw) return undefined
+  const s = raw
+    .trim()
+    // Strip leading LUMS userId/eid before a capitalized full name, e.g. "adam.zaman Adam Zaman Chaudhry"
+    .replace(/^[a-z0-9._-]+(?:@[a-z0-9.-]+)?\s+(?=[A-Z])/, '')
+    .replace(/\s{2,}/g, ' ')
+    .trim()
+  return s || undefined
+}
+
 export function makeCourse(title: string, fallbackId: string, source: Course['source'], extra: Partial<Course> = {}): Course {
   const code = parseCourseCode(title)
   let name = title
   if (code) {
     name = title
+      // Strip parenthetical section/code tags like "(CS  100 S2-Lecture)" or "( R2-Recitation)"
+      .replace(
+        /\(\s*(?:[A-Za-z]{2,5}\s*[-_ ]?\s*\d{3,4}[A-Za-z]?\s*)?(?:[SLR]\d+\s*[-–]\s*[^)]*|lecture|laboratory|lab|recitation|tutorial|section[^)]*)\)/gi,
+        ''
+      )
+      // Strip leading 4-digit LUMS term code + school code, e.g. "2601 SSE " or "2601 SHSS "
+      .replace(/^\s*\d{4}\s+(?:SSE|SHSS|SDSB|MGSHSS|SAHSOL|SOE)\s+/i, '')
       .replace(/\b[A-Za-z]{2,5}\s*[-_ ]?\s*\d{3,4}[A-Za-z]?\b/, '')
       .replace(/\((spring|fall|summer|winter)[^)]*\)/gi, '')
       .replace(/\b(spring|fall|summer|winter)\s*\d{2,4}\b/gi, '')
+      .replace(/\(\s*\)/g, '')
+      .replace(/\bProblem Sol\b/i, 'Problem Solving')
       .replace(/^[\s\-–:|,.]+|[\s\-–:|,.]+$/g, '')
       .replace(/\s{2,}/g, ' ')
   }
   const id = courseIdFor(code, fallbackId)
+  const cleanedExtra: Partial<Course> = { ...extra }
+  if (cleanedExtra.instructor !== undefined) {
+    cleanedExtra.instructor = cleanInstructor(cleanedExtra.instructor)
+  }
   return {
     id,
     code: code?.code ?? title.slice(0, 14),
     name: name || title,
     color: colorFor(code?.key ?? fallbackId),
     source,
-    ...extra
+    ...cleanedExtra
   }
 }
 
@@ -211,7 +239,8 @@ export function toIso(v: unknown): string | undefined {
   }
   if (typeof v === 'object') {
     const o = v as Record<string, unknown>
-    return toIso(o.epochSecond ?? o.time ?? o.epochMilli ?? o.millis)
+    const cand = [o.time, o.epochMilli, o.millis, o.epochSecond].find((x) => x != null && x !== '' && Number(x) > 0)
+    return cand !== undefined ? toIso(cand) : undefined
   }
   return undefined
 }
@@ -219,8 +248,9 @@ export function toIso(v: unknown): string | undefined {
 export function stripHtml(html: string | undefined | null): string {
   if (!html) return ''
   return html
+    .replace(/<(script|style|head)[^>]*>[\s\S]*?<\/\1>/gi, '')
     .replace(/<br\s*\/?>/gi, '\n')
-    .replace(/<\/(p|div|li|h\d)>/gi, '\n')
+    .replace(/<\/(p|div|li|tr|h\d)>/gi, '\n')
     .replace(/<[^>]+>/g, '')
     .replace(/&nbsp;/g, ' ')
     .replace(/&amp;/g, '&')
@@ -229,16 +259,59 @@ export function stripHtml(html: string | undefined | null): string {
     .replace(/&quot;/g, '"')
     .replace(/&#39;|&rsquo;|&lsquo;/g, "'")
     .replace(/&#(\d+);/g, (_m, n) => String.fromCharCode(Number(n)))
+    .replace(/[ \t]+\n/g, '\n')
     .replace(/\n{3,}/g, '\n\n')
     .trim()
 }
 
+export function extractLinks(htmlOrText: string | undefined | null): { label: string; url: string }[] {
+  if (!htmlOrText) return []
+  const seen = new Set<string>()
+  const out: { label: string; url: string }[] = []
+
+  const push = (url: string, label?: string) => {
+    const cleanUrl = url
+      .replace(/&amp;/g, '&')
+      .replace(/[),.;:]+$/, '')
+      .trim()
+    if (!/^https?:\/\//i.test(cleanUrl)) return
+    if (/^(https?:\/\/schemas\.|https?:\/\/www\.w3\.org)/i.test(cleanUrl)) return
+    if (seen.has(cleanUrl)) return
+    seen.add(cleanUrl)
+    let cleanLabel = stripHtml(label || '').replace(/\s+/g, ' ').trim()
+    if (!cleanLabel || cleanLabel.length > 72 || /^https?:\/\//i.test(cleanLabel)) {
+      try {
+        const u = new URL(cleanUrl)
+        cleanLabel = u.hostname.replace(/^www\./, '') + (u.pathname && u.pathname !== '/' ? u.pathname.slice(0, 28) : '')
+      } catch {
+        cleanLabel = cleanUrl.slice(0, 48)
+      }
+    }
+    out.push({ label: cleanLabel, url: cleanUrl })
+  }
+
+  // 1) HTML anchors <a href="...">text</a>
+  const aRe = /<a\b[^>]*href\s*=\s*["']([^"']+)["'][^>]*>([\s\S]*?)<\/a>/gi
+  let m: RegExpExecArray | null
+  while ((m = aRe.exec(htmlOrText)) !== null) {
+    push(m[1], m[2])
+  }
+
+  // 2) Bare URLs in plain text
+  const urlRe = /https?:\/\/[^\s<>"'`]+/gi
+  while ((m = urlRe.exec(htmlOrText)) !== null) {
+    push(m[0])
+  }
+
+  return out.slice(0, 25)
+}
+
 export function guessType(title: string): ItemType {
   const t = title.toLowerCase()
-  if (/\b(mid\s*-?term|final|exam)\b/.test(t)) return 'exam'
+  if (/\b(mid\s*-?term|final|exam|test)\b/.test(t)) return 'exam'
   if (/\bquiz\b/.test(t)) return 'quiz'
   if (/\blab\b/.test(t)) return 'lab'
-  if (/\bproject\b/.test(t)) return 'project'
+  if (/\b(project|proposal|presentation|report)\b/.test(t)) return 'project'
   return 'assignment'
 }
 

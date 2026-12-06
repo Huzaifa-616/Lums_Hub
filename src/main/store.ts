@@ -19,7 +19,6 @@ export interface PersistedState {
   meta: Partial<Record<SourceId, SourceMeta>>
   /** Values encrypted with Windows' per-user encryption (DPAPI), base64. */
   secrets: Record<string, string>
-  usingSampleData: boolean
 }
 
 export const DEFAULT_SETTINGS: Settings = {
@@ -28,7 +27,8 @@ export const DEFAULT_SETTINGS: Settings = {
   syncIntervalMin: 15,
   notifyHoursBefore: [24, 3],
   notificationsEnabled: true,
-  minimizeToTray: true
+  minimizeToTray: true,
+  launchAtLogin: false
 }
 
 export function emptySourceData(): SourceData {
@@ -41,7 +41,8 @@ export function emptySourceData(): SourceData {
     emails: [],
     slack: [],
     piazza: [],
-    events: []
+    events: [],
+    resources: []
   }
 }
 
@@ -52,8 +53,7 @@ function defaultState(): PersistedState {
     user: { done: {}, read: {}, notified: {} },
     data: {},
     meta: {},
-    secrets: {},
-    usingSampleData: false
+    secrets: {}
   }
 }
 

@@ -3,3 +3,21 @@ out
 dist
 *.log
 .DS_Store
+
+# Build outputs / local installers (never commit binaries)
+*.apk
+*.aab
+*.ipa
+*.dmg
+LUMS-Hub-Distribute/
+
+# Signing keys & personal data must never be committed
+*.keystore
+*.jks
+*.p12
+*.mobileprovision
+hub-data.json
+.env
+
+# Stray accidental folder
+UNI%20APP/

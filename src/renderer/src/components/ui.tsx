@@ -17,8 +17,8 @@ export function Card({
     <div
       onClick={onClick}
       className={cn(
-        'rounded-xl border border-line bg-panel shadow-[0_1px_2px_rgba(0,0,0,0.04)]',
-        onClick && 'cursor-pointer transition hover:border-accent/50',
+        'card-surface rounded-2xl border border-line bg-panel',
+        onClick && 'cursor-pointer transition-colors duration-150 hover:border-fg/20 active:bg-panel-2/40',
         className
       )}
     >
@@ -39,15 +39,15 @@ export function SectionHeader({
   count?: number
 }) {
   return (
-    <div className="flex items-center justify-between px-5 pt-4 pb-3">
-      <div className="flex items-center gap-2">
-        {icon && <span className="text-muted">{icon}</span>}
-        <h2 className="font-serif text-[15px] font-semibold text-fg">{title}</h2>
-        {count !== undefined && (
-          <span className="rounded-full bg-panel-2 px-2 py-0.5 text-[11px] font-medium text-muted">{count}</span>
+    <div className="flex items-center justify-between gap-3 px-4 pt-3.5 pb-2.5 sm:px-5">
+      <div className="flex min-w-0 items-center gap-2">
+        {icon && <span className="shrink-0 text-muted">{icon}</span>}
+        <h2 className="truncate text-[13px] font-semibold tracking-tight text-fg">{title}</h2>
+        {count !== undefined && count > 0 && (
+          <span className="shrink-0 text-xs font-medium text-muted tabular-nums">{count}</span>
         )}
       </div>
-      {action}
+      {action && <div className="shrink-0">{action}</div>}
     </div>
   )
 }
@@ -66,12 +66,12 @@ export function Button({
     <button
       {...props}
       className={cn(
-        'inline-flex items-center justify-center gap-1.5 rounded-lg font-medium transition disabled:opacity-50 disabled:pointer-events-none',
-        size === 'sm' ? 'h-7 px-2.5 text-xs' : 'h-9 px-3.5 text-sm',
-        variant === 'primary' && 'bg-accent text-accent-fg hover:brightness-110',
-        variant === 'default' && 'border border-line bg-panel hover:bg-panel-2',
+        'inline-flex shrink-0 items-center justify-center gap-1.5 rounded-xl font-medium whitespace-nowrap transition-all duration-150 disabled:pointer-events-none disabled:opacity-45',
+        size === 'sm' ? 'h-8 px-3 text-xs' : 'h-10 px-4 text-sm',
+        variant === 'primary' && 'bg-accent text-accent-fg hover:opacity-90 active:scale-[0.98]',
+        variant === 'default' && 'border border-line bg-panel text-fg hover:bg-panel-2 active:scale-[0.98]',
         variant === 'ghost' && 'text-muted hover:bg-panel-2 hover:text-fg',
-        variant === 'danger' && 'border border-danger/30 text-danger hover:bg-danger/10',
+        variant === 'danger' && 'border border-danger/25 text-danger hover:bg-danger/10',
         className
       )}
     >
@@ -83,10 +83,8 @@ export function Button({
 export function CourseTag({ course, className }: { course?: Course; className?: string }) {
   if (!course) return null
   return (
-    <span
-      className={cn('inline-flex items-center gap-1.5 rounded-md px-1.5 py-0.5 text-[11px] font-semibold', className)}
-      style={{ backgroundColor: course.color + '1f', color: course.color }}
-    >
+    <span className={cn('inline-flex items-center gap-1.5 text-[11.5px] font-semibold text-fg/85', className)}>
+      <span className="h-2 w-2 shrink-0 rounded-full" style={{ backgroundColor: course.color }} />
       {course.code}
     </span>
   )
@@ -98,13 +96,12 @@ const SOURCE_ICON: Record<SourceId, ReactNode> = {
   zambeel: <School size={11} />,
   outlook: <Mail size={11} />,
   slack: <Hash size={11} />,
-  manual: <User size={11} />,
-  sample: <Calendar size={11} />
+  manual: <User size={11} />
 }
 
 export function SourceBadge({ source }: { source: SourceId }) {
   return (
-    <span className="inline-flex items-center gap-1 rounded-md bg-panel-2 px-1.5 py-0.5 text-[10px] font-medium text-muted">
+    <span className="inline-flex items-center gap-1 text-[11px] text-muted">
       {SOURCE_ICON[source]}
       {SOURCE_LABELS[source]}
     </span>
@@ -113,10 +110,10 @@ export function SourceBadge({ source }: { source: SourceId }) {
 
 export function EmptyState({ icon, title, hint }: { icon: ReactNode; title: string; hint?: string }) {
   return (
-    <div className="flex flex-col items-center justify-center gap-2 px-6 py-10 text-center">
-      <div className="flex h-11 w-11 items-center justify-center rounded-xl bg-panel-2 text-muted">{icon}</div>
-      <p className="text-sm font-medium">{title}</p>
-      {hint && <p className="max-w-xs text-xs text-muted">{hint}</p>}
+    <div className="flex flex-col items-center justify-center gap-1.5 px-6 py-10 text-center">
+      <div className="mb-1 flex h-10 w-10 items-center justify-center rounded-xl bg-panel-2 text-muted">{icon}</div>
+      <p className="text-sm font-medium text-fg">{title}</p>
+      {hint && <p className="max-w-xs text-xs leading-relaxed text-muted">{hint}</p>}
     </div>
   )
 }
@@ -127,14 +124,14 @@ export function Toggle({ checked, onChange }: { checked: boolean; onChange: (v: 
       type="button"
       onClick={() => onChange(!checked)}
       className={cn(
-        'relative h-6 w-11 shrink-0 rounded-full transition',
-        checked ? 'bg-accent' : 'bg-panel-2 border border-line'
+        'relative h-6 w-11 shrink-0 rounded-full transition-colors',
+        checked ? 'bg-accent' : 'border border-line bg-panel-2'
       )}
     >
       <span
         className={cn(
-          'absolute top-0.5 h-5 w-5 rounded-full bg-white shadow transition-all',
-          checked ? 'left-[22px]' : 'left-0.5'
+          'absolute top-0.5 h-5 w-5 rounded-full transition-all',
+          checked ? 'left-[22px] bg-accent-fg' : 'left-0.5 bg-white shadow-xs'
         )}
       />
     </button>
@@ -142,17 +139,24 @@ export function Toggle({ checked, onChange }: { checked: boolean; onChange: (v: 
 }
 
 export function UnreadDot({ show }: { show: boolean }) {
-  return <span className={cn('h-2 w-2 shrink-0 rounded-full', show ? 'bg-accent' : 'bg-transparent')} />
+  return <span className={cn('h-1.5 w-1.5 shrink-0 rounded-full', show ? 'bg-link' : 'bg-transparent')} />
 }
 
 export function PageHeader({ title, subtitle, actions }: { title: string; subtitle?: ReactNode; actions?: ReactNode }) {
+  const mobileEmpty = !subtitle && !actions
   return (
-    <div className="mb-6 flex flex-wrap items-end justify-between gap-4">
-      <div>
-        <h1 className="text-2xl font-semibold tracking-tight">{title}</h1>
-        {subtitle && <p className="mt-1 text-sm text-muted">{subtitle}</p>}
+    <div
+      className={cn(
+        'flex flex-wrap items-center justify-between gap-3',
+        mobileEmpty ? 'mb-5 hidden md:flex' : 'mb-3 md:mb-5',
+        !subtitle && !!actions && 'justify-end md:justify-between'
+      )}
+    >
+      <div className={cn('min-w-0', !subtitle && 'hidden md:block')}>
+        <h1 className="hidden text-2xl font-semibold tracking-tight text-fg md:block">{title}</h1>
+        {subtitle && <p className="text-xs text-muted md:mt-1">{subtitle}</p>}
       </div>
-      {actions && <div className="flex items-center gap-2">{actions}</div>}
+      {actions && <div className="flex flex-wrap items-center gap-2">{actions}</div>}
     </div>
   )
 }
@@ -172,11 +176,18 @@ export function Chip({
     <button
       onClick={onClick}
       className={cn(
-        'inline-flex h-7 items-center gap-1.5 rounded-full border px-3 text-xs font-medium transition',
-        active ? 'border-accent bg-accent/15 text-fg' : 'border-line text-muted hover:text-fg'
+        'inline-flex h-8 shrink-0 items-center gap-1.5 rounded-lg border px-3 text-xs font-medium transition-all active:scale-95',
+        active
+          ? 'border-accent bg-accent text-accent-fg'
+          : 'border-line bg-panel text-muted hover:bg-panel-2 hover:text-fg'
       )}
     >
-      {color && <span className="h-2 w-2 rounded-full" style={{ backgroundColor: color }} />}
+      {color && (
+        <span
+          className="h-2 w-2 rounded-full"
+          style={{ backgroundColor: active ? 'currentColor' : color }}
+        />
+      )}
       {children}
     </button>
   )

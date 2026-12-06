@@ -9,14 +9,20 @@ const api: HubApi = {
   addTodo: (todo) => ipcRenderer.invoke('hub:addTodo', todo),
   deleteTodo: (id) => ipcRenderer.invoke('hub:deleteTodo', id),
   updateSettings: (patch) => ipcRenderer.invoke('hub:updateSettings', patch),
-  clearSampleData: () => ipcRenderer.invoke('hub:clearSampleData'),
-  loadSampleData: () => ipcRenderer.invoke('hub:loadSampleData'),
   openExternal: (url) => ipcRenderer.invoke('hub:openExternal', url),
-  testNotification: () => ipcRenderer.invoke('hub:testNotification'),
   connect: (id) => ipcRenderer.invoke('hub:connect', id),
   loginLmsWithCredentials: (username, password) => ipcRenderer.invoke('hub:loginLmsWithCredentials', username, password),
+  loginZambeelWithCredentials: (username, password) => ipcRenderer.invoke('hub:loginZambeelWithCredentials', username, password),
+  loginPiazzaWithCredentials: (email, password) => ipcRenderer.invoke('hub:loginPiazzaWithCredentials', email, password),
+  reviewProseItem: (itemId, action, patch) => ipcRenderer.invoke('hub:reviewProseItem', itemId, action, patch),
+  setGradeStats: (gradeId, stats) => ipcRenderer.invoke('hub:setGradeStats', gradeId, stats),
   disconnect: (id) => ipcRenderer.invoke('hub:disconnect', id),
-  setLmsCalendarLink: (url) => ipcRenderer.invoke('hub:setLmsCalendarLink', url),
+  addClassSessions: (sessions) => ipcRenderer.invoke('hub:addClassSessions', sessions),
+  deleteClassSession: (sessionId) => ipcRenderer.invoke('hub:deleteClassSession', sessionId),
+  openResource: (resource) => ipcRenderer.invoke('hub:openResource', resource),
+  downloadResource: (resource) => ipcRenderer.invoke('hub:downloadResource', resource),
+  getInboxDetail: (kind, id) => ipcRenderer.invoke('hub:getInboxDetail', kind, id),
+  syncToUsbPhone: (cleanOnly?: boolean) => ipcRenderer.invoke('hub:syncToUsbPhone', cleanOnly),
   onStateChanged: (cb) => {
     const handler = (_e: unknown, state: AppState) => cb(state)
     ipcRenderer.on('state-changed', handler)
@@ -25,6 +31,7 @@ const api: HubApi = {
 }
 
 contextBridge.exposeInMainWorld('hub', api)
+contextBridge.exposeInMainWorld('hubPlatform', process.platform)
 contextBridge.exposeInMainWorld('hubNav', {
   onNavigate: (cb: (route: string) => void) => {
     const handler = (_e: unknown, route: string) => cb(route)

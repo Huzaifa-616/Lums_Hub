@@ -1,7 +1,8 @@
 import { useEffect, useState, type ReactElement } from 'react'
-import { FlaskConical, X } from 'lucide-react'
 import { useHub } from '@/store'
-import { Sidebar } from '@/components/Sidebar'
+import { DesktopRail, PhoneNav } from '@/components/Sidebar'
+import { QuickSearchDialog } from '@/components/QuickSearchDialog'
+import { isAndroidMobileRuntime } from '@/mobile/androidHub'
 import { TodayPage } from '@/pages/Today'
 import { DeadlinesPage } from '@/pages/Deadlines'
 import { CalendarPage } from '@/pages/Calendar'
@@ -10,33 +11,25 @@ import { GradesPage } from '@/pages/Grades'
 import { InboxPage } from '@/pages/Inbox'
 import { SettingsPage } from '@/pages/Settings'
 
-function SampleBanner() {
-  const { state, navigate } = useHub()
-  const [hidden, setHidden] = useState(false)
-  if (!state.usingSampleData || hidden) return null
-  return (
-    <div className="mx-8 mt-2 mb-4 flex items-center gap-3 rounded-xl border border-warn/30 bg-warn/10 px-4 py-2.5 text-xs text-warn">
-      <FlaskConical size={15} />
-      <span className="flex-1">
-        You're looking at <b>sample data</b>. Your real LMS, Outlook, Slack and Zambeel data will show up here once they're connected.
-      </span>
-      <button className="font-semibold underline-offset-2 hover:underline" onClick={() => navigate('/settings')}>
-        Settings
-      </button>
-      <button onClick={() => setHidden(true)} className="rounded p-0.5 hover:bg-warn/20">
-        <X size={14} />
-      </button>
-    </div>
-  )
-}
-
 export default function App() {
   const { route } = useHub()
+  const [searchOpen, setSearchOpen] = useState(false)
+  const isMobile = isAndroidMobileRuntime()
 
-  // Scroll to top whenever the page changes
   useEffect(() => {
     document.getElementById('main-scroll')?.scrollTo({ top: 0 })
   }, [route])
+
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k') {
+        e.preventDefault()
+        setSearchOpen((v) => !v)
+      }
+    }
+    window.addEventListener('keydown', onKey)
+    return () => window.removeEventListener('keydown', onKey)
+  }, [])
 
   let page: ReactElement
   if (route === '/today') page = <TodayPage />
@@ -49,17 +42,26 @@ export default function App() {
   else page = <SettingsPage />
 
   return (
-    <div className="flex h-full overflow-hidden">
-      <Sidebar />
-      <div className="flex min-w-0 flex-1 flex-col">
-        <div className="drag h-10 shrink-0" />
-        <main id="main-scroll" className="flex-1 overflow-y-auto">
-          <SampleBanner />
-          <div key={route} className="mx-auto max-w-[1200px] px-8 pb-12 animate-in">
+    <div className="flex h-full overflow-hidden bg-bg">
+      <DesktopRail onOpenSearch={() => setSearchOpen(true)} />
+      <div className="flex min-w-0 flex-1 flex-col pr-[env(safe-area-inset-right)]">
+        {/* Seamless desktop window drag strip on Windows/Mac; compact status-bar safe area on iPad/tablets */}
+        {isMobile ? (
+          <div className="hidden h-[max(0.5rem,env(safe-area-inset-top))] shrink-0 md:block" />
+        ) : (
+          <div className="drag hidden h-10 shrink-0 md:block" />
+        )}
+        <PhoneNav onOpenSearch={() => setSearchOpen(true)} />
+        <main id="main-scroll" className="min-h-0 flex-1 overflow-y-auto">
+          <div
+            key={route}
+            className="mx-auto max-w-[960px] pt-4 pr-[max(1rem,env(safe-area-inset-right))] pb-24 pl-[max(1rem,env(safe-area-inset-left))] animate-in sm:px-6 md:px-10 md:pt-1 md:pb-[max(3.5rem,calc(1.5rem+env(safe-area-inset-bottom)))]"
+          >
             {page}
           </div>
         </main>
       </div>
+      {searchOpen && <QuickSearchDialog onClose={() => setSearchOpen(false)} />}
     </div>
   )
 }

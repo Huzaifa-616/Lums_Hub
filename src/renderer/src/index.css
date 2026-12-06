@@ -1,60 +1,132 @@
 @import 'tailwindcss';
-@import '@fontsource-variable/source-serif-4';
 
 @custom-variant dark (&:where(.dark, .dark *));
 
-/* Warm, paper-like palette. Light = notebook paper, dark = warm charcoal. */
+/* Carbon Minimal — architectural, calm, razor-sharp editorial UI.
+   Light = Paper & Carbon Ink (#fafafa / #ffffff / #111215).
+   Dark  = Pure Matte Carbon (#0a0a0c / #121316 / #f3f4f6). */
 :root {
-  --bg: #f4f0e8;
-  --panel: #fbf9f4;
-  --panel-2: #efe9de;
-  --border: #e2dacb;
-  --fg: #2a2520;
-  --muted: #7d7266;
-  --accent: #3e6b52; /* forest green */
-  --accent-fg: #fbf9f4;
-  --danger: #b0473a; /* brick */
-  --warn: #a8731f; /* ochre */
-  --ok: #4f7f54; /* sage */
-  --info: #4f7290; /* slate blue */
+  --bg: #fafafa;
+  --rail: #f3f4f6;
+  --panel: #ffffff;
+  --panel-2: #f2f3f5;
+  --border: #e7e9ee;
+  --fg: #111215;
+  --muted: #6e737d;
+  --accent: #111215;
+  --accent-soft: rgba(17, 18, 21, 0.06);
+  --accent-fg: #ffffff;
+  --link: #2563eb;
+  --danger: #e11d48;
+  --warn: #d97706;
+  --ok: #059669;
+  --info: #0284c7;
+  --card-shadow: 0 1px 2px rgba(0, 0, 0, 0.03);
 }
 
-.dark {
-  --bg: #1b1916;
-  --panel: #23201c;
-  --panel-2: #2b2823;
-  --border: #36312b;
-  --fg: #ebe5da;
-  --muted: #9d9386;
-  --accent: #93b89d;
-  --accent-fg: #1b1916;
-  --danger: #d9776a;
-  --warn: #d6a45a;
-  --ok: #92b88f;
-  --info: #8fadc6;
+.dark,
+[data-theme='dark'] {
+  --bg: #0a0a0c;
+  --rail: #0e0f12;
+  --panel: #131418;
+  --panel-2: #1b1d22;
+  --border: #23262d;
+  --fg: #f3f4f6;
+  --muted: #8a8f99;
+  --accent: #f3f4f6;
+  --accent-soft: rgba(243, 244, 246, 0.09);
+  --accent-fg: #0a0a0c;
+  --link: #34d399;
+  --danger: #fb7185;
+  --warn: #fbbf24;
+  --ok: #34d399;
+  --info: #38bdf8;
+  --card-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.035), 0 4px 16px rgba(0, 0, 0, 0.35);
+}
+
+[data-theme='sand'] {
+  --bg: #f5f0e8;
+  --rail: #ece5da;
+  --panel: #fbf8f3;
+  --panel-2: #efe9de;
+  --border: #dfd6c7;
+  --fg: #231e19;
+  --muted: #756a5d;
+  --accent: #7c4d25;
+  --accent-soft: rgba(124, 77, 37, 0.1);
+  --accent-fg: #fbf8f3;
+  --link: #9a5219;
+  --danger: #dc2626;
+  --warn: #c27803;
+  --ok: #15803d;
+  --info: #0369a1;
+  --card-shadow: 0 1px 3px rgba(35, 30, 25, 0.05);
+}
+
+[data-theme='midnight'] {
+  --bg: #0b101b;
+  --rail: #0e1525;
+  --panel: #131c2e;
+  --panel-2: #1b2740;
+  --border: #243352;
+  --fg: #e8eef8;
+  --muted: #8b9bb8;
+  --accent: #60a5fa;
+  --accent-soft: rgba(96, 165, 250, 0.14);
+  --accent-fg: #08101f;
+  --link: #60a5fa;
+  --danger: #fb7185;
+  --warn: #fbbf24;
+  --ok: #34d399;
+  --info: #38bdf8;
+  --card-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.045), 0 4px 18px rgba(3, 7, 18, 0.45);
+}
+
+[data-theme='forest'] {
+  --bg: #09110e;
+  --rail: #0d1713;
+  --panel: #121f1a;
+  --panel-2: #1a2b24;
+  --border: #233a31;
+  --fg: #e7f2ec;
+  --muted: #86a094;
+  --accent: #34d399;
+  --accent-soft: rgba(52, 211, 153, 0.14);
+  --accent-fg: #06140f;
+  --link: #34d399;
+  --danger: #fb7185;
+  --warn: #fbbf24;
+  --ok: #34d399;
+  --info: #38bdf8;
+  --card-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.04), 0 4px 18px rgba(2, 10, 7, 0.45);
 }
 
 @theme inline {
   --color-bg: var(--bg);
+  --color-rail: var(--rail);
   --color-panel: var(--panel);
   --color-panel-2: var(--panel-2);
   --color-line: var(--border);
   --color-fg: var(--fg);
   --color-muted: var(--muted);
   --color-accent: var(--accent);
+  --color-accent-soft: var(--accent-soft);
   --color-accent-fg: var(--accent-fg);
+  --color-link: var(--link);
   --color-danger: var(--danger);
   --color-warn: var(--warn);
   --color-ok: var(--ok);
   --color-info: var(--info);
-  --font-sans: 'Segoe UI Variable Text', 'Segoe UI', system-ui, -apple-system, sans-serif;
-  --font-serif: 'Source Serif 4 Variable', Georgia, 'Times New Roman', serif;
+  --font-sans: 'Inter', 'Segoe UI Variable Text', 'Segoe UI', -apple-system, BlinkMacSystemFont, Roboto, sans-serif;
+  --font-serif: 'Inter', 'Segoe UI Variable Display', 'Segoe UI', -apple-system, BlinkMacSystemFont, Roboto, sans-serif;
 }
 
 html,
 body,
 #root {
   height: 100%;
+  overscroll-behavior-y: none;
+  -webkit-text-size-adjust: 100%;
 }
 
 body {
@@ -62,14 +134,46 @@ body {
   background: var(--bg);
   color: var(--fg);
   font-family: var(--font-sans);
+  font-feature-settings: 'cv02', 'cv03', 'cv04', 'cv11';
   -webkit-font-smoothing: antialiased;
+  -webkit-tap-highlight-color: transparent;
+  direction: ltr;
+}
+
+button {
   user-select: none;
+  -webkit-user-select: none;
+}
+
+/* Keep normal LTR flow and native mobile IME cursor/selection behavior inside all inputs */
+input,
+textarea,
+select {
+  direction: ltr;
+  unicode-bidi: normal;
+  text-align: left;
+  user-select: text;
+  -webkit-user-select: text;
+}
+
+/* Prevent unwanted iOS/iPadOS WKWebView viewport auto-zoom when focusing inputs */
+@media (hover: none) and (pointer: coarse) {
+  input,
+  textarea,
+  select {
+    font-size: max(16px, 1em);
+  }
 }
 
 h1,
 h2,
 h3 {
   font-family: var(--font-serif);
+  letter-spacing: -0.025em;
+}
+
+.card-surface {
+  box-shadow: var(--card-shadow);
 }
 
 .drag {
@@ -79,19 +183,21 @@ h3 {
   -webkit-app-region: no-drag;
 }
 
-.selectable {
-  user-select: text;
+.no-scrollbar {
+  -ms-overflow-style: none;
+  scrollbar-width: none;
+}
+.no-scrollbar::-webkit-scrollbar {
+  display: none;
 }
 
 ::-webkit-scrollbar {
-  width: 10px;
-  height: 10px;
+  width: 7px;
+  height: 7px;
 }
 ::-webkit-scrollbar-thumb {
-  background: color-mix(in srgb, var(--muted) 30%, transparent);
+  background: color-mix(in srgb, var(--muted) 22%, transparent);
   border-radius: 999px;
-  border: 3px solid transparent;
-  background-clip: content-box;
 }
 ::-webkit-scrollbar-track {
   background: transparent;
@@ -100,13 +206,29 @@ h3 {
 @keyframes fade-in {
   from {
     opacity: 0;
+    transform: translateY(2px);
   }
   to {
     opacity: 1;
+    transform: translateY(0);
   }
 }
 .animate-in {
-  animation: fade-in 0.15s ease-out;
+  animation: fade-in 0.14s ease-out;
+}
+
+@keyframes slide-up {
+  from {
+    opacity: 0;
+    transform: translateY(18px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+.sheet-in {
+  animation: slide-up 0.2s cubic-bezier(0.16, 1, 0.3, 1);
 }
 
 @keyframes spin {
@@ -115,5 +237,5 @@ h3 {
   }
 }
 .spin {
-  animation: spin 0.9s linear infinite;
+  animation: spin 0.85s linear infinite;
 }

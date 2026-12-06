@@ -8,7 +8,11 @@ import {
   isYesterday,
   startOfWeek
 } from 'date-fns'
-import type { AppState, DeadlineItem, Grade, ItemType } from '@shared/types'
+import type { AppState, DeadlineItem, Grade, ItemType, SourceStatus } from '@shared/types'
+
+export function needsReconnect(src: SourceStatus): boolean {
+  return !!src.lastError && /expired|sign[- ]?in|not signed in|reconnect|auth|invalid/i.test(src.lastError)
+}
 
 export function cn(...classes: (string | false | null | undefined)[]): string {
   return classes.filter(Boolean).join(' ')
@@ -102,13 +106,25 @@ export function pct(score: number | null, max: number): number | null {
   return (score / max) * 100
 }
 
-/** Weighted running percentage for a course based on released grades. */
-export function courseStanding(grades: Grade[]): { percent: number | null; weightCovered: number } {
+/** Tone class for an official Zambeel letter grade (A..F). */
+export function letterTone(letter?: string): string {
+  if (!letter) return 'text-fg'
+  const u = letter.trim().toUpperCase()
+  if (u.startsWith('A') || u === 'P' || u === 'S') return 'text-ok'
+  if (u.startsWith('B')) return 'text-fg'
+  if (u.startsWith('C')) return 'text-warn'
+  if (u.startsWith('D') || u === 'F' || u === 'U' || u === 'NP') return 'text-danger'
+  return 'text-muted'
+}
+
+/** Weighted running percentage for a course based on released numeric assessments (or Zambeel's Current Overall Grade). */
+export function courseStanding(grades: Grade[], zambeelStanding?: number): { percent: number | null; weightCovered: number } {
   let weighted = 0
   let weights = 0
   let plainSum = 0
   let plainCount = 0
   for (const g of grades) {
+    if (g.letterGrade) continue
     const p = pct(g.score, g.max)
     if (p === null) continue
     plainSum += p
@@ -118,7 +134,8 @@ export function courseStanding(grades: Grade[]): { percent: number | null; weigh
       weights += g.weight
     }
   }
-  if (weights > 0) return { percent: weighted / weights, weightCovered: weights }
+  if (weights > 0) return { percent: weighted / weights, weightCovered: Math.round(weights * 10) / 10 }
+  if (zambeelStanding !== undefined && zambeelStanding > 0) return { percent: zambeelStanding, weightCovered: 0 }
   if (plainCount > 0) return { percent: plainSum / plainCount, weightCovered: 0 }
   return { percent: null, weightCovered: 0 }
 }

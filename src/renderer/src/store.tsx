@@ -1,5 +1,19 @@
-import { createContext, useCallback, useContext, useEffect, useMemo, useState, type ReactNode } from 'react'
-import type { AppState, Course, NewTodo, Settings, SourceId } from '@shared/types'
+import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
+import type {
+  AppState,
+  ClassSession,
+  Course,
+  GradeStatOverride,
+  NewTodo,
+  ProseReviewPatch,
+  Settings,
+  SourceId,
+  ThemeMode
+} from '@shared/types'
+import { resolveThemeSpec } from '@shared/themes'
+import { initAndroidHubIfNeeded, isAndroidMobileRuntime, syncAndroidSystemBars } from '@/mobile/androidHub'
+
+initAndroidHubIfNeeded()
 
 export type Route =
   | '/today'
@@ -22,26 +36,61 @@ interface HubContextValue {
   addTodo(todo: NewTodo): void
   deleteTodo(id: string): void
   updateSettings(patch: Partial<Settings>): void
-  clearSampleData(): void
-  loadSampleData(): void
   connect(id: SourceId): Promise<void>
   loginLmsWithCredentials(username: string, password: string): Promise<void>
+  loginZambeelWithCredentials(username: string, password: string): Promise<void>
+  loginPiazzaWithCredentials(email: string, password: string): Promise<void>
+  reviewProseItem(itemId: string, action: 'confirm' | 'dismiss' | 'edit', patch?: ProseReviewPatch): Promise<void>
+  setGradeStats(gradeId: string, stats: GradeStatOverride | null): Promise<void>
   disconnect(id: SourceId): Promise<void>
-  setLmsCalendarLink(url: string): Promise<void>
+  addClassSessions(sessions: Omit<ClassSession, 'id'>[]): Promise<void>
+  deleteClassSession(sessionId: string): Promise<void>
   course(id?: string): Course | undefined
   isDark: boolean
+  toggleTheme(): void
 }
 
 const HubContext = createContext<HubContextValue | null>(null)
+
+const RESUME_SYNC_COOLDOWN_MS = 2 * 60_000
 
 export function HubProvider({ children }: { children: ReactNode }) {
   const [state, setState] = useState<AppState | null>(null)
   const [route, setRoute] = useState<Route>('/today')
   const [syncing, setSyncing] = useState(false)
   const [systemDark, setSystemDark] = useState(() => window.matchMedia('(prefers-color-scheme: dark)').matches)
+  const isAndroid = isAndroidMobileRuntime()
+
+  const syncingRef = useRef(false)
+  const lastSyncStartedRef = useRef(0)
+  const didStartupSyncRef = useRef(false)
+  const stateRef = useRef<AppState | null>(null)
+  stateRef.current = state
+
+  const sync = useCallback(async () => {
+    if (syncingRef.current) return
+    syncingRef.current = true
+    lastSyncStartedRef.current = Date.now()
+    setSyncing(true)
+    try {
+      const next = await window.hub.syncNow()
+      setState(next)
+    } finally {
+      syncingRef.current = false
+      setSyncing(false)
+    }
+  }, [])
 
   useEffect(() => {
-    window.hub.getState().then(setState)
+    window.hub.getState().then((initial) => {
+      setState(initial)
+      const shouldSyncOnOpen =
+        !isAndroid || initial.settings.mobileAutoSyncOnOpen !== false || initial.settings.mobileBackgroundSync !== false
+      if (!didStartupSyncRef.current && shouldSyncOnOpen && initial.sources.some((s) => s.connected)) {
+        didStartupSyncRef.current = true
+        void sync()
+      }
+    })
     const off = window.hub.onStateChanged(setState)
     const offNav = window.hubNav.onNavigate((r) => setRoute(r as Route))
     const mq = window.matchMedia('(prefers-color-scheme: dark)')
@@ -52,22 +101,74 @@ export function HubProvider({ children }: { children: ReactNode }) {
       offNav()
       mq.removeEventListener('change', onMq)
     }
-  }, [])
+  }, [sync, isAndroid])
 
-  const isDark = state ? state.settings.theme === 'dark' || (state.settings.theme === 'system' && systemDark) : true
+  // Always auto-sync when internet connection comes back online (both Laptop & Phone)
+  useEffect(() => {
+    const onOnline = () => {
+      const cur = stateRef.current
+      if (cur?.sources.some((s) => s.connected)) void sync()
+    }
+    window.addEventListener('online', onOnline)
+    return () => window.removeEventListener('online', onOnline)
+  }, [sync])
+
+  // Laptop always syncs automatically; Phone runs interval/resume auto-sync when enabled in Settings
+  const autoBackgroundEnabled = !isAndroid || state?.settings.mobileBackgroundSync !== false
 
   useEffect(() => {
-    document.documentElement.classList.toggle('dark', isDark)
-  }, [isDark])
+    if (!autoBackgroundEnabled) return
 
-  const sync = useCallback(async () => {
-    setSyncing(true)
-    try {
-      setState(await window.hub.syncNow())
-    } finally {
-      setTimeout(() => setSyncing(false), 400)
+    const syncIfDue = () => {
+      const cur = stateRef.current
+      if (!cur || !cur.sources.some((s) => s.connected)) return
+      if (Date.now() - lastSyncStartedRef.current < RESUME_SYNC_COOLDOWN_MS) return
+      void sync()
     }
-  }, [])
+
+    const onVisibility = () => {
+      if (document.visibilityState === 'visible') syncIfDue()
+    }
+    const onFocus = () => syncIfDue()
+
+    document.addEventListener('visibilitychange', onVisibility)
+    window.addEventListener('focus', onFocus)
+
+    const mins = Math.max(5, state?.settings.syncIntervalMin ?? 15)
+    const timer = setInterval(() => {
+      const cur = stateRef.current
+      if (cur?.sources.some((s) => s.connected)) {
+        void sync()
+      }
+    }, mins * 60_000)
+
+    return () => {
+      document.removeEventListener('visibilitychange', onVisibility)
+      window.removeEventListener('focus', onFocus)
+      clearInterval(timer)
+    }
+  }, [autoBackgroundEnabled, sync, state?.settings.syncIntervalMin])
+
+  const activeTheme = resolveThemeSpec(state?.settings.theme, systemDark)
+  const isDark = activeTheme.isDark
+  const lastLightRef = useRef<Exclude<ThemeMode, 'system'>>('light')
+  const lastDarkRef = useRef<Exclude<ThemeMode, 'system'>>('dark')
+
+  if (state?.settings.theme && state.settings.theme !== 'system') {
+    if (activeTheme.isDark) lastDarkRef.current = activeTheme.id
+    else lastLightRef.current = activeTheme.id
+  }
+
+  useEffect(() => {
+    document.documentElement.dataset.theme = activeTheme.id
+    document.documentElement.classList.toggle('dark', activeTheme.isDark)
+    syncAndroidSystemBars(activeTheme.bg, activeTheme.panel, activeTheme.isDark)
+  }, [activeTheme.id, activeTheme.isDark, activeTheme.bg, activeTheme.panel])
+
+  const toggleTheme = useCallback(() => {
+    const next: ThemeMode = isDark ? lastLightRef.current : lastDarkRef.current
+    window.hub.updateSettings({ theme: next }).then(setState)
+  }, [isDark])
 
   const value = useMemo<HubContextValue | null>(() => {
     if (!state) return null
@@ -79,7 +180,6 @@ export function HubProvider({ children }: { children: ReactNode }) {
       syncing,
       sync,
       setDone: (id, done) => {
-        // Optimistic update so the checkbox feels instant
         setState((s) => {
           if (!s) return s
           const d = { ...s.user.done }
@@ -96,24 +196,38 @@ export function HubProvider({ children }: { children: ReactNode }) {
       addTodo: (todo) => window.hub.addTodo(todo).then(setState),
       deleteTodo: (id) => window.hub.deleteTodo(id).then(setState),
       updateSettings: (patch) => window.hub.updateSettings(patch).then(setState),
-      clearSampleData: () => window.hub.clearSampleData().then(setState),
-      loadSampleData: () => window.hub.loadSampleData().then(setState),
       connect: async (id) => {
         setState(await window.hub.connect(id))
       },
       loginLmsWithCredentials: async (username, password) => {
         setState(await window.hub.loginLmsWithCredentials(username, password))
       },
+      loginZambeelWithCredentials: async (username, password) => {
+        setState(await window.hub.loginZambeelWithCredentials(username, password))
+      },
+      loginPiazzaWithCredentials: async (email, password) => {
+        setState(await window.hub.loginPiazzaWithCredentials(email, password))
+      },
+      reviewProseItem: async (itemId, action, patch) => {
+        setState(await window.hub.reviewProseItem(itemId, action, patch))
+      },
+      setGradeStats: async (gradeId, stats) => {
+        setState(await window.hub.setGradeStats(gradeId, stats))
+      },
       disconnect: async (id) => {
         setState(await window.hub.disconnect(id))
       },
-      setLmsCalendarLink: async (url) => {
-        setState(await window.hub.setLmsCalendarLink(url))
+      addClassSessions: async (sessions) => {
+        setState(await window.hub.addClassSessions(sessions))
+      },
+      deleteClassSession: async (sessionId) => {
+        setState(await window.hub.deleteClassSession(sessionId))
       },
       course: (id) => (id ? courseMap.get(id) : undefined),
-      isDark
+      isDark,
+      toggleTheme
     }
-  }, [state, route, syncing, sync, isDark])
+  }, [state, route, syncing, sync, isDark, toggleTheme])
 
   if (!value) {
     return (

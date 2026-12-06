@@ -32,12 +32,12 @@ export function AddTodoDialog({ onClose, defaultCourseId }: { onClose: () => voi
   }
 
   const field =
-    'h-9 w-full rounded-lg border border-line bg-panel-2 px-3 text-sm outline-none focus:border-accent selectable'
+    'h-11 sm:h-9 w-full rounded-xl border border-line bg-panel-2/70 px-3 text-base sm:text-sm outline-none focus:border-fg focus:bg-panel'
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 backdrop-blur-sm" onClick={onClose}>
+    <div className="fixed inset-0 z-50 flex items-end justify-center bg-black/55 sm:items-center sm:p-4" onClick={onClose}>
       <div
-        className="w-[440px] rounded-xl border border-line bg-panel p-5 shadow-2xl animate-in"
+        className="sheet-in max-h-[92dvh] w-full max-w-[440px] overflow-y-auto rounded-t-3xl border border-line bg-panel p-5 pb-[max(1.25rem,env(safe-area-inset-bottom))] shadow-2xl sm:rounded-2xl"
         onClick={(e) => e.stopPropagation()}
       >
         <div className="mb-4 flex items-center justify-between">
