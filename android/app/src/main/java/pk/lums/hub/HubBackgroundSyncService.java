@@ -457,10 +457,12 @@ public class HubBackgroundSyncService extends JobService {
             } catch (Throwable ignored) {}
         }
 
-        // 4) Persist snapshot file so UI immediately hydrates background-synced items on open/resume!
+        // 4) Persist snapshot file (with true UTC ISO timestamp!) so UI immediately hydrates background-synced items on open/resume!
         try {
+            SimpleDateFormat isoUtc = new SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ss.SSS'Z'", Locale.US);
+            isoUtc.setTimeZone(java.util.TimeZone.getTimeZone("UTC"));
             JSONObject snap = new JSONObject();
-            snap.put("syncedAt", new SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ss.SSS'Z'", Locale.US).format(new Date()));
+            snap.put("syncedAt", isoUtc.format(new Date()));
             snap.put("assignments", list);
             if (annCollection != null) snap.put("announcements", annCollection);
             File f = new File(ctx.getFilesDir(), SNAPSHOT_FILE);

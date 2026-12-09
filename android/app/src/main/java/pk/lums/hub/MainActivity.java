@@ -36,11 +36,16 @@ public class MainActivity extends BridgeActivity {
     private static final String PREFS_UI = "lums_hub_ui_theme";
     private static WeakReference<MainActivity> activeInstanceRef = new WeakReference<>(null);
     private static volatile File pendingApkFile = null;
+    private volatile boolean inForeground = false;
     private Boolean lastImeOpen = null;
 
     @Nullable
     public static MainActivity getActiveInstance() {
         return activeInstanceRef.get();
+    }
+
+    public boolean isInForeground() {
+        return inForeground;
     }
 
     public static void installOrRequestApk(Activity activity, File apkFile) {
@@ -215,8 +220,15 @@ public class MainActivity extends BridgeActivity {
     @Override
     public void onResume() {
         super.onResume();
+        inForeground = true;
         activeInstanceRef = new WeakReference<>(this);
         try {
+            if (getBridge() != null && getBridge().getWebView() != null) {
+                WebView wv = getBridge().getWebView();
+                wv.onResume();
+                wv.resumeTimers();
+                wv.evaluateJavascript("window.dispatchEvent(new Event('lumshub:resume'));", null);
+            }
             File pending = pendingApkFile;
             if (pending != null && pending.exists()) {
                 if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O || getPackageManager().canRequestPackageInstalls()) {
@@ -232,6 +244,12 @@ public class MainActivity extends BridgeActivity {
                 HubKeepAliveService.startOrStop(getApplicationContext(), true);
             }
         } catch (Throwable ignored) {}
+    }
+
+    @Override
+    public void onPause() {
+        inForeground = false;
+        super.onPause();
     }
 
     @Override

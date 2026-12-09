@@ -172,20 +172,53 @@ export function HubProvider({ children }: { children: ReactNode }) {
   useEffect(() => {
     if (!autoBackgroundEnabled) return
 
+    const hasRecentBackgroundSync = (cur: AppState): boolean => {
+      let latestMs = 0
+      for (const s of cur.sources) {
+        if (!s.connected || !s.lastSync) continue
+        const ms = Date.parse(s.lastSync)
+        if (Number.isFinite(ms) && ms > latestMs) latestMs = ms
+      }
+      if (!latestMs) return false
+      const maxFreshAgeMs = Math.min(4 * 60_000, Math.max(2 * 60_000, ((cur.settings.syncIntervalMin ?? 15) * 60_000) / 2))
+      return Date.now() - latestMs < maxFreshAgeMs
+    }
+
     const syncIfDue = () => {
       const cur = stateRef.current
       if (!cur || !cur.sources.some((s) => s.connected)) return
       if (Date.now() - lastSyncStartedRef.current < RESUME_SYNC_COOLDOWN_MS) return
+      if (hasRecentBackgroundSync(cur)) return
       void sync()
     }
 
     const onVisibility = () => {
-      if (document.visibilityState === 'visible') syncIfDue()
+      if (document.visibilityState === 'visible') {
+        void window.hub
+          .getState()
+          .then((fresh) => {
+            setState(fresh)
+            stateRef.current = fresh
+            syncIfDue()
+          })
+          .catch(() => syncIfDue())
+      }
     }
     const onFocus = () => syncIfDue()
+    const onNativeResume = () => {
+      void window.hub
+        .getState()
+        .then((fresh) => {
+          setState(fresh)
+          stateRef.current = fresh
+          syncIfDue()
+        })
+        .catch(() => syncIfDue())
+    }
 
     document.addEventListener('visibilitychange', onVisibility)
     window.addEventListener('focus', onFocus)
+    window.addEventListener('lumshub:resume', onNativeResume)
 
     const mins = Math.max(5, state?.settings.syncIntervalMin ?? 15)
     const timer = setInterval(() => {
@@ -198,6 +231,7 @@ export function HubProvider({ children }: { children: ReactNode }) {
     return () => {
       document.removeEventListener('visibilitychange', onVisibility)
       window.removeEventListener('focus', onFocus)
+      window.removeEventListener('lumshub:resume', onNativeResume)
       clearInterval(timer)
     }
   }, [autoBackgroundEnabled, sync, state?.settings.syncIntervalMin])

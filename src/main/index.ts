@@ -141,7 +141,47 @@ app.whenReady().then(async () => {
       }
     })
 
-    win.once('ready-to-show', () => win?.show())
+    const applyZoom = () => {
+      if (!win || win.isDestroyed()) return
+      const pct = Math.min(160, Math.max(70, store.state.settings.uiZoom || 100))
+      win.webContents.setZoomFactor(pct / 100)
+    }
+
+    const stepZoom = (deltaPct: number | 'reset') => {
+      if (!win || win.isDestroyed()) return
+      const cur = store.state.settings.uiZoom || 100
+      const next = deltaPct === 'reset' ? 100 : Math.min(160, Math.max(70, Math.round((cur + deltaPct) / 10) * 10))
+      store.state.settings.uiZoom = next
+      store.save()
+      win.webContents.setZoomFactor(next / 100)
+      broadcast()
+    }
+
+    win.webContents.on('did-finish-load', () => {
+      applyZoom()
+    })
+
+    // Reliable Windows & macOS zoom shortcuts: Ctrl+= (without Shift!), Ctrl++, Ctrl+Numpad+, Ctrl+-, Ctrl+0
+    win.webContents.on('before-input-event', (event, input) => {
+      if (input.type !== 'keyDown' || !(input.control || input.meta) || input.alt) return
+      const k = input.key
+      const c = input.code
+      if (k === '=' || k === '+' || c === 'Equal' || c === 'NumpadAdd') {
+        event.preventDefault()
+        stepZoom(10)
+      } else if (k === '-' || k === '_' || c === 'Minus' || c === 'NumpadSubtract') {
+        event.preventDefault()
+        stepZoom(-10)
+      } else if (k === '0' || c === 'Digit0' || c === 'Numpad0') {
+        event.preventDefault()
+        stepZoom('reset')
+      }
+    })
+
+    win.once('ready-to-show', () => {
+      applyZoom()
+      win?.show()
+    })
 
     win.on('close', () => {
       // When minimizeToTray is off, closing the window quits the app completely.
@@ -206,6 +246,10 @@ app.whenReady().then(async () => {
     store.state.settings = { ...store.state.settings, ...patch }
     store.save()
     if (patch.theme) applyTitleBar()
+    if (patch.uiZoom !== undefined && win && !win.isDestroyed()) {
+      const pct = Math.min(160, Math.max(70, store.state.settings.uiZoom || 100))
+      win.webContents.setZoomFactor(pct / 100)
+    }
     if (patch.syncIntervalMin) scheduleSync()
     if (patch.launchAtLogin !== undefined) {
       try {

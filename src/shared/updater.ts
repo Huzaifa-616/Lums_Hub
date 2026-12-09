@@ -1,4 +1,4 @@
-export const APP_VERSION = '1.0.1'
+export const APP_VERSION = '1.0.2'
 export const GITHUB_REPO = 'Huzaifa-616/Lums_Hub'
 export const RELEASES_API_URL = `https://api.github.com/repos/${GITHUB_REPO}/releases/latest`
 export const RELEASES_PAGE_URL = `https://github.com/${GITHUB_REPO}/releases/latest`

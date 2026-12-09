@@ -1558,7 +1558,9 @@ export function initAndroidHubIfNeeded(): void {
         lms.announcements = [...annMap.values()]
       }
 
-      if (changed) {
+      const hasSyncedAt = typeof snap.syncedAt === 'string' && snap.syncedAt.length > 0
+      const lmsConnected = !!(persisted.meta.lms?.connected || lms.courses.length > 0)
+      if (changed || (hasSyncedAt && lmsConnected)) {
         persisted.bySource.lms = lms
         persisted.meta.lms = {
           ...(persisted.meta.lms ?? { connected: true }),
@@ -1819,11 +1821,14 @@ export function initAndroidHubIfNeeded(): void {
     return raw.slice(0, 80)
   }
 
-  const syncOutlookOnPhone = async (prefetched?: {
-    ok: boolean
-    accountName?: string
-    domMessages?: { id: string; aria: string; text: string }[]
-  }): Promise<void> => {
+  const syncOutlookOnPhone = async (
+    prefetched?: {
+      ok: boolean
+      accountName?: string
+      domMessages?: { id: string; aria: string; text: string }[]
+    },
+    silentBackground = false
+  ): Promise<void> => {
     const creds = loadCreds()
     const known = buildState().courses
     const out = persisted.bySource.outlook
@@ -1850,16 +1855,18 @@ export function initAndroidHubIfNeeded(): void {
             lastSync: new Date().toISOString(),
             lastError: undefined
           }
-        } else if ((res as any).expired) {
+        } else if ((res as any).expired && !silentBackground) {
           persisted.meta.outlook = {
             ...(persisted.meta.outlook ?? {}),
             lastError: 'Outlook session expired. Tap Reconnect in Settings.'
           }
         }
       } catch (err) {
-        persisted.meta.outlook = {
-          ...(persisted.meta.outlook ?? {}),
-          lastError: err instanceof Error ? err.message : String(err)
+        if (!silentBackground) {
+          persisted.meta.outlook = {
+            ...(persisted.meta.outlook ?? {}),
+            lastError: err instanceof Error ? err.message : String(err)
+          }
         }
       }
     }
@@ -2080,7 +2087,7 @@ export function initAndroidHubIfNeeded(): void {
     updateZambeelMeta(data)
   }
 
-  const syncZambeelOnPhone = async (throwOnError = false): Promise<void> => {
+  const syncZambeelOnPhone = async (throwOnError = false, silentBackground = false): Promise<void> => {
     const creds = loadCreds()
     const fallbackUser = creds.zambeelUser || (creds.lmsUser ? creds.lmsUser.replace(/@.*$/, '') : '')
     const fallbackPass = creds.zambeelPass || creds.lmsPass || ''
@@ -2101,7 +2108,7 @@ export function initAndroidHubIfNeeded(): void {
         lastZambeelSyncAt = Date.now()
         const bundle = parseZambeelBundle(res.text, buildState().courses)
         mergeZambeelOnPhone(bundle, true)
-      } else if (res.expired && creds.zambeelWebConnected && !fallbackUser) {
+      } else if (res.expired && creds.zambeelWebConnected && !fallbackUser && !silentBackground) {
         persisted.meta.zambeel = {
           ...(persisted.meta.zambeel ?? {}),
           lastError: 'Zambeel session expired. Tap Sync Zambeel to sign in.'
@@ -2109,9 +2116,11 @@ export function initAndroidHubIfNeeded(): void {
       }
     } catch (err) {
       const msg = err instanceof Error ? err.message : String(err)
-      persisted.meta.zambeel = {
-        ...(persisted.meta.zambeel ?? {}),
-        lastError: msg
+      if (!silentBackground) {
+        persisted.meta.zambeel = {
+          ...(persisted.meta.zambeel ?? {}),
+          lastError: msg
+        }
       }
       if (throwOnError) throw err
     }
@@ -2137,6 +2146,34 @@ export function initAndroidHubIfNeeded(): void {
     return syncingPromise
   }
 
+  // Full background sync invoked by HubKeepAliveService AlarmManager wakeups while WebView timers are temporarily unfrozen
+  const runBackgroundFullSync = async (): Promise<void> => {
+    if (syncingPromise) {
+      await syncingPromise.catch(() => undefined)
+      return
+    }
+    syncingPromise = (async () => {
+      const snapChanged = await checkAndApplyBgSnapshot()
+      if (snapChanged) emit()
+      await syncLmsOnPhone().catch(() => undefined)
+      emit()
+      await Promise.allSettled([
+        syncPiazzaOnPhone(),
+        syncSlackOnPhone(),
+        syncOutlookOnPhone(undefined, true),
+        syncZambeelOnPhone(false, true)
+      ])
+      return emit()
+    })().finally(() => {
+      syncingPromise = null
+    })
+    await syncingPromise.catch(() => undefined)
+  }
+
+  ;(window as any).__lumsRunBackgroundFullSync = () => {
+    void runBackgroundFullSync()
+  }
+
   // Check for USB import / background snapshot & apply saved background-running preference safely after Bridge init
   setTimeout(() => {
     void checkAndApplyUsbImport()
@@ -2146,20 +2183,24 @@ export function initAndroidHubIfNeeded(): void {
     syncNativeBgSchedule(false)
   }, 700)
 
-  document.addEventListener('visibilitychange', () => {
-    if (document.visibilityState === 'visible') {
-      void checkAndApplyBgSnapshot().then((changed) => {
-        if (changed) emit()
-      })
-    }
-  })
-
-  // Triggered by Android's persistent HubKeepAliveService tick while app process stays alive in background
-  window.addEventListener('lumshub:bgtick', () => {
+  const hydrateBgSnapshotOnResume = (): void => {
     void checkAndApplyBgSnapshot().then((changed) => {
       if (changed) emit()
     })
-    void Promise.allSettled([syncPiazzaOnPhone(), syncSlackOnPhone()]).then(() => emit())
+  }
+
+  document.addEventListener('visibilitychange', () => {
+    if (document.visibilityState === 'visible') {
+      hydrateBgSnapshotOnResume()
+    }
+  })
+
+  // Dispatched directly from MainActivity.onResume() when unlocking/reopening LUMS Hub on Android
+  window.addEventListener('lumshub:resume', hydrateBgSnapshotOnResume)
+
+  // Triggered by Android's persistent HubKeepAliveService tick while app process stays alive in background
+  window.addEventListener('lumshub:bgtick', () => {
+    void runBackgroundFullSync()
   })
 
   const api: HubApi = {

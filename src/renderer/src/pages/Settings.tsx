@@ -304,6 +304,35 @@ export function SettingsPage() {
               })}
             </div>
           </div>
+          {!isAndroid && (
+            <Row
+              title="Interface zoom"
+              hint={`Shortcuts: ${isMacDesktop ? '⌘+ / ⌘- / ⌘0' : 'Ctrl = · Ctrl - · Ctrl 0'}`}
+            >
+              <div className="inline-flex items-center gap-1.5">
+                <Button
+                  size="sm"
+                  onClick={() => updateSettings({ uiZoom: Math.max(70, (s.uiZoom || 100) - 10) })}
+                  className="h-7 w-7 px-0"
+                >
+                  -
+                </Button>
+                <span className="w-11 text-center text-xs font-semibold text-fg tabular-nums">{s.uiZoom || 100}%</span>
+                <Button
+                  size="sm"
+                  onClick={() => updateSettings({ uiZoom: Math.min(160, (s.uiZoom || 100) + 10) })}
+                  className="h-7 w-7 px-0"
+                >
+                  +
+                </Button>
+                {(s.uiZoom || 100) !== 100 && (
+                  <Button size="sm" variant="ghost" onClick={() => updateSettings({ uiZoom: 100 })} className="h-7 px-2 text-xs">
+                    Reset
+                  </Button>
+                )}
+              </div>
+            </Row>
+          )}
         </Section>
 
         {isAndroid ? (

@@ -1,5 +1,6 @@
 package pk.lums.hub;
 
+import android.app.AlarmManager;
 import android.app.Notification;
 import android.app.NotificationChannel;
 import android.app.NotificationManager;
@@ -14,6 +15,7 @@ import android.os.Handler;
 import android.os.IBinder;
 import android.os.Looper;
 import android.os.PowerManager;
+import android.os.SystemClock;
 import android.webkit.WebView;
 import androidx.core.app.NotificationCompat;
 import java.text.SimpleDateFormat;
@@ -23,27 +25,34 @@ import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 
 /**
- * Persistent, crash-safe Foreground Data-Sync Service so LUMS Hub stays alive and syncing
- * in the background on Android phones (Samsung, Xiaomi, Oppo/Realme, Vivo, Pixel) just like
- * the Windows/macOS System Tray — without Doze throttling or OEM process kills.
+ * Persistent, crash-safe Foreground Data-Sync Service driven by hardware-clock
+ * AlarmManager (ELAPSED_REALTIME_WAKEUP + setAndAllowWhileIdle) so background sync
+ * actually fires on schedule even when the phone screen is locked and CPU is in Doze!
  */
 public class HubKeepAliveService extends Service {
     public static final int NOTIF_ID = 7105;
+    private static final int ALARM_REQ_CODE = 7108;
     public static final String CHANNEL_BG_ID = "lums_hub_bg_status";
     public static final String ACTION_SYNC_NOW = "pk.lums.hub.ACTION_BG_SYNC_NOW";
+    public static final String ACTION_ALARM_TICK = "pk.lums.hub.ACTION_BG_ALARM_TICK";
     public static final String ACTION_STOP = "pk.lums.hub.ACTION_BG_STOP";
 
     private final Handler mainHandler = new Handler(Looper.getMainLooper());
     private final ExecutorService worker = Executors.newSingleThreadExecutor();
     private volatile boolean running = false;
+    private volatile long lastCheckAtElapsed = 0L;
     private String lastSyncLabel = "Starting…";
 
-    private final Runnable periodicTick = new Runnable() {
+    // Fallback in-memory timer while screen is on; AlarmManager handles deep sleep / screen-off wakeups
+    private final Runnable screenOnFallbackTick = new Runnable() {
         @Override
         public void run() {
             if (!running) return;
-            triggerCheckAsync();
-            scheduleNextTick();
+            long minGapMs = Math.max(4, currentIntervalMinutes() - 1) * 60_000L;
+            if (SystemClock.elapsedRealtime() - lastCheckAtElapsed >= minGapMs) {
+                triggerCheckAsync();
+            }
+            scheduleNextWakeup();
         }
     };
 
@@ -59,12 +68,41 @@ public class HubKeepAliveService extends Service {
                     appCtx.startService(intent);
                 }
             } else {
+                cancelWakeAlarm(appCtx);
                 appCtx.stopService(intent);
             }
         } catch (Throwable ignored) {
-            // Android 12+ may disallow starting a foreground service while already backgrounded;
-            // JobScheduler still runs and MainActivity.onResume starts this service next open.
+            // Android 12+ may block starting foreground service from background; JobScheduler & onResume cover it
         }
+    }
+
+    private static PendingIntent buildAlarmPendingIntent(Context ctx) {
+        int immFlag = Build.VERSION.SDK_INT >= Build.VERSION_CODES.M ? PendingIntent.FLAG_IMMUTABLE : 0;
+        Intent tickIntent = new Intent(ctx, HubKeepAliveService.class);
+        tickIntent.setAction(ACTION_ALARM_TICK);
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            return PendingIntent.getForegroundService(
+                ctx,
+                ALARM_REQ_CODE,
+                tickIntent,
+                PendingIntent.FLAG_UPDATE_CURRENT | immFlag
+            );
+        }
+        return PendingIntent.getService(
+            ctx,
+            ALARM_REQ_CODE,
+            tickIntent,
+            PendingIntent.FLAG_UPDATE_CURRENT | immFlag
+        );
+    }
+
+    private static void cancelWakeAlarm(Context ctx) {
+        try {
+            AlarmManager am = (AlarmManager) ctx.getSystemService(Context.ALARM_SERVICE);
+            if (am != null) {
+                am.cancel(buildAlarmPendingIntent(ctx));
+            }
+        } catch (Throwable ignored) {}
     }
 
     private void ensureStatusChannel() {
@@ -152,14 +190,29 @@ public class HubKeepAliveService extends Service {
         }
     }
 
-    private void scheduleNextTick() {
-        mainHandler.removeCallbacks(periodicTick);
+    private void scheduleNextWakeup() {
+        mainHandler.removeCallbacks(screenOnFallbackTick);
         if (!running) return;
         long delayMs = currentIntervalMinutes() * 60_000L;
-        mainHandler.postDelayed(periodicTick, delayMs);
+        mainHandler.postDelayed(screenOnFallbackTick, delayMs);
+
+        // Hardware RTC wakeup alarm so Doze / screen-off CPU sleep NEVER freezes background sync!
+        try {
+            AlarmManager am = (AlarmManager) getSystemService(Context.ALARM_SERVICE);
+            if (am != null) {
+                long triggerAt = SystemClock.elapsedRealtime() + delayMs;
+                PendingIntent pi = buildAlarmPendingIntent(getApplicationContext());
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+                    am.setAndAllowWhileIdle(AlarmManager.ELAPSED_REALTIME_WAKEUP, triggerAt, pi);
+                } else {
+                    am.set(AlarmManager.ELAPSED_REALTIME_WAKEUP, triggerAt, pi);
+                }
+            }
+        } catch (Throwable ignored) {}
     }
 
     private void triggerCheckAsync() {
+        lastCheckAtElapsed = SystemClock.elapsedRealtime();
         worker.execute(() -> {
             PowerManager.WakeLock wl = null;
             try {
@@ -167,23 +220,64 @@ public class HubKeepAliveService extends Service {
                 if (pm != null) {
                     wl = pm.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "lumshub:bgsync");
                     wl.setReferenceCounted(false);
-                    wl.acquire(25_000L);
+                    wl.acquire(45_000L);
                 }
+                // 1) Pure-Java lightweight LMS check + notifications + UTC snapshot file (works even if UI activity was swiped away)
                 boolean ok = HubBackgroundSyncService.performCheckNow(getApplicationContext());
                 int mins = currentIntervalMinutes();
+                String timeStr = new SimpleDateFormat("h:mm a", Locale.US).format(new Date());
                 if (ok) {
-                    lastSyncLabel = "Last checked " + new SimpleDateFormat("h:mm a", Locale.US).format(new Date())
-                        + " · Every " + mins + "m";
+                    lastSyncLabel = "Synced " + timeStr + " · Every " + mins + "m";
                 } else {
-                    lastSyncLabel = "Waiting for network · Every " + mins + "m";
+                    lastSyncLabel = "Checked " + timeStr + " · Every " + mins + "m";
+                }
+
+                // 2) If MainActivity WebView is alive in memory, hold a dedicated 42s partial WakeLock
+                //    and temporarily unfreeze WebView timers so the COMPLETE 5-source sync
+                //    (LMS Grades & Files, Piazza, Slack, Outlook, Zambeel) finishes while screen is off!
+                final PowerManager.WakeLock webWl;
+                if (pm != null) {
+                    PowerManager.WakeLock tmpWl = pm.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "lumshub:bgwebsync");
+                    tmpWl.setReferenceCounted(false);
+                    tmpWl.acquire(42_000L);
+                    webWl = tmpWl;
+                } else {
+                    webWl = null;
                 }
                 mainHandler.post(() -> {
                     updateNotificationText(lastSyncLabel);
                     MainActivity act = MainActivity.getActiveInstance();
                     if (act != null && act.getBridge() != null && act.getBridge().getWebView() != null) {
                         try {
-                            WebView wv = act.getBridge().getWebView();
-                            wv.evaluateJavascript("window.dispatchEvent(new Event('lumshub:bgtick'));", null);
+                            final WebView wv = act.getBridge().getWebView();
+                            wv.onResume();
+                            wv.resumeTimers();
+                            wv.evaluateJavascript(
+                                "if (window.__lumsRunBackgroundFullSync) { window.__lumsRunBackgroundFullSync(); } else { window.dispatchEvent(new Event('lumshub:bgtick')); }",
+                                null
+                            );
+                            // Re-pause WebView timers after 38s if app is still in background so idle battery stays ~0%
+                            mainHandler.postDelayed(() -> {
+                                try {
+                                    MainActivity curAct = MainActivity.getActiveInstance();
+                                    if (curAct != null && !curAct.isInForeground() && curAct.getBridge() != null && curAct.getBridge().getWebView() != null) {
+                                        curAct.getBridge().getWebView().pauseTimers();
+                                    }
+                                } catch (Throwable ignored) {
+                                } finally {
+                                    if (webWl != null) {
+                                        try {
+                                            if (webWl.isHeld()) webWl.release();
+                                        } catch (Throwable ignored) {}
+                                    }
+                                }
+                            }, 38_000L);
+                            return;
+                        } catch (Throwable ignored) {}
+                    }
+                    if (webWl != null) {
+                        try {
+                            if (webWl.isHeld()) webWl.release();
                         } catch (Throwable ignored) {}
                     }
                 });
@@ -204,7 +298,8 @@ public class HubKeepAliveService extends Service {
         String action = intent != null ? intent.getAction() : null;
         if (ACTION_STOP.equals(action)) {
             running = false;
-            mainHandler.removeCallbacks(periodicTick);
+            mainHandler.removeCallbacks(screenOnFallbackTick);
+            cancelWakeAlarm(getApplicationContext());
             stopSelf();
             return START_NOT_STICKY;
         }
@@ -212,7 +307,8 @@ public class HubKeepAliveService extends Service {
         // MUST call startForeground immediately on entry to satisfy Android 8..15 strict 5s contract
         try {
             int mins = currentIntervalMinutes();
-            Notification notif = buildStatusNotification("Auto-syncing every " + mins + "m");
+            String sub = running && lastSyncLabel != null ? lastSyncLabel : ("Auto-syncing every " + mins + "m");
+            Notification notif = buildStatusNotification(sub);
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
                 startForeground(NOTIF_ID, notif, ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC);
             } else {
@@ -226,7 +322,8 @@ public class HubKeepAliveService extends Service {
 
         if (!isStillEnabledWithCreds()) {
             running = false;
-            mainHandler.removeCallbacks(periodicTick);
+            mainHandler.removeCallbacks(screenOnFallbackTick);
+            cancelWakeAlarm(getApplicationContext());
             try {
                 stopForeground(true);
             } catch (Throwable ignored) {}
@@ -236,17 +333,18 @@ public class HubKeepAliveService extends Service {
 
         boolean wasRunning = running;
         running = true;
-        if (!wasRunning || ACTION_SYNC_NOW.equals(action)) {
+        if (!wasRunning || ACTION_SYNC_NOW.equals(action) || ACTION_ALARM_TICK.equals(action)) {
             triggerCheckAsync();
         }
-        scheduleNextTick();
+        scheduleNextWakeup();
         return START_STICKY;
     }
 
     @Override
     public void onDestroy() {
         running = false;
-        mainHandler.removeCallbacks(periodicTick);
+        mainHandler.removeCallbacks(screenOnFallbackTick);
+        cancelWakeAlarm(getApplicationContext());
         worker.shutdownNow();
         super.onDestroy();
     }

@@ -221,6 +221,7 @@ export interface Settings {
   launchAtLogin?: boolean
   mobileAutoSyncOnOpen?: boolean
   mobileBackgroundSync?: boolean
+  uiZoom?: number // Desktop UI zoom percentage (70..160, default 100)
   pinnedSocieties?: string[] // e.g. ["SPADES", "LES"]
 }
 
