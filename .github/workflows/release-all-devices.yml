@@ -167,7 +167,7 @@ jobs:
             | Windows 10/11 | `LUMS-Hub-Windows-Setup.exe` |
             | Mac (Apple Silicon & Intel) | `LUMS-Hub-macOS-universal.dmg` |
             | Android | `LUMS-Hub-Android.apk` |
-            | iPhone / iPad | `LUMS-Hub-iOS.ipa` (install with Sideloadly / AltStore / SideStore) |
+            | iPhone / iPad | `LUMS-Hub-iOS.ipa` (install wirelessly with SideStore / AltStore) |
 
             Every build is clean — it contains **no accounts, passwords or data**. Sign in with your own LUMS ID on first launch.
           files: artifacts/*

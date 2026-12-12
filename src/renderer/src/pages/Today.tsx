@@ -17,6 +17,7 @@ import {
   School
 } from 'lucide-react'
 import type { ClassSession, SourceId } from '@shared/types'
+import { assessmentSeqOffsetMs } from '@shared/gradeStats'
 import { isSessionActiveOnDate } from '@shared/zambeelParser'
 import { useHub } from '@/store'
 import { Button, Card, CourseTag, EmptyState, SectionHeader, UnreadDot } from '@/components/ui'
@@ -47,17 +48,77 @@ export function TodayPage() {
 
   const announcements = [...state.announcements].sort((a, b) => b.postedAt.localeCompare(a.postedAt)).slice(0, 4)
   const recentGrades = (() => {
+    const normalizeKey = (t: string) =>
+      t
+        .toLowerCase()
+        .replace(/\([^)]*\)/g, '')
+        .replace(/\bsuprise\b/g, 'surprise')
+        .replace(/\bmid\s+term\b/g, 'midterm')
+        .replace(/[^a-z0-9]+/g, '')
+
+    // Identify trailing ungraded 0/max placeholders (e.g. Lab 13 = 0/100 while Lab 1..12 are graded)
+    const maxPositiveLabOrQuizByCourse = new Map<string, number>()
+    for (const g of state.grades) {
+      if ((g.score ?? 0) > 0) {
+        const m = g.title.match(/\b(lab|quiz|assignment)\s*(\d{1,2})\b/i)
+        if (m) {
+          const k = `${g.courseId}|${m[1].toLowerCase()}`
+          const n = parseInt(m[2], 10)
+          if (n > (maxPositiveLabOrQuizByCourse.get(k) ?? 0)) maxPositiveLabOrQuizByCourse.set(k, n)
+        }
+      }
+    }
+
+    const isRollupOrPlaceholder = (g: (typeof state.grades)[number]) => {
+      if (g.score === null) return true
+      if (/\b(attend[ae]nce|bonus\s+marks?)\b/i.test(g.title)) return true
+      if (/will\s+not\s+be\s+counted/i.test(g.title)) return true
+      if (g.score === 0) {
+        if (g.source === 'zambeel' || /\b(final|fnlexam)\b/i.test(g.title)) return true
+        const m = g.title.match(/\b(lab|quiz|assignment)\s*(\d{1,2})\b/i)
+        if (m) {
+          const maxPos = maxPositiveLabOrQuizByCourse.get(`${g.courseId}|${m[1].toLowerCase()}`) ?? 0
+          if (maxPos >= 3 && parseInt(m[2], 10) > maxPos) return true
+        }
+      }
+      return false
+    }
+
     const byKey = new Map<string, (typeof state.grades)[number]>()
     for (const g of state.grades) {
-      if (g.letterGrade && g.score === null) continue
-      const norm = g.title.toLowerCase().replace(/\([^)]*\)/g, '').replace(/[^a-z0-9]+/g, '')
-      const key = `${g.courseId}|${norm}`
+      if (isRollupOrPlaceholder(g)) continue
+      const key = `${g.courseId}|${normalizeKey(g.title)}`
       const prev = byKey.get(key)
-      if (!prev || (g.source === 'lms' && prev.source !== 'lms') || g.releasedAt > prev.releasedAt) {
+      // Always prefer LMS over Zambeel for matching assessments (never let a bulk Zambeel timestamp overwrite LMS!)
+      if (
+        !prev ||
+        (g.source === 'lms' && prev.source !== 'lms') ||
+        (g.source === prev.source && g.releasedAt > prev.releasedAt)
+      ) {
         byKey.set(key, g)
       }
     }
-    return [...byKey.values()].sort((a, b) => b.releasedAt.localeCompare(a.releasedAt)).slice(0, 4)
+
+    const candidates = [...byKey.values()]
+    const lmsCandidates = candidates.filter((g) => g.source === 'lms')
+    // Only include Zambeel-only grades if they were genuinely newly released after initial sync (not bulk-rebased >25d ago)
+    const zamFreshCutoffIso = new Date(now.getTime() - 20 * 86400_000).toISOString()
+    const pool =
+      lmsCandidates.length >= 4
+        ? [
+            ...lmsCandidates,
+            ...candidates.filter((g) => g.source !== 'lms' && g.releasedAt > zamFreshCutoffIso)
+          ]
+        : candidates
+
+    return pool
+      .sort((a, b) => {
+        const cmp = b.releasedAt.localeCompare(a.releasedAt)
+        if (cmp !== 0) return cmp
+        if (a.source !== b.source) return a.source === 'lms' ? -1 : 1
+        return assessmentSeqOffsetMs(b.title) - assessmentSeqOffsetMs(a.title)
+      })
+      .slice(0, 4)
   })()
 
   const inboxFeed = [
@@ -111,7 +172,7 @@ export function TodayPage() {
   const name = state.settings.userName.trim().split(' ')[0]
 
   const quickConnect = async (id: SourceId) => {
-    if (id === 'lms' || id === 'zambeel' || id === 'piazza' || (isAndroid && id === 'slack')) {
+    if (id === 'lms' || id === 'zambeel' || id === 'piazza' || ((isAndroid || isIos) && id === 'slack')) {
       setConnectSheet(id as 'lms' | 'zambeel' | 'piazza' | 'slack')
       return
     }

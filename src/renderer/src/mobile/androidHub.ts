@@ -10,7 +10,12 @@ import {
   type ZambeelParsedBundle
 } from '@shared/zambeelParser'
 import { classifyLumsEmail, detectReferenceItem } from '@shared/inboxClassifier'
-import { enrichGradesWithStats, parseGradebookStatsAjax, type ParsedGradebookChartStats } from '@shared/gradeStats'
+import {
+  assessmentSeqOffsetMs,
+  enrichGradesWithStats,
+  parseGradebookStatsAjax,
+  type ParsedGradebookChartStats
+} from '@shared/gradeStats'
 import { APP_VERSION, parseGitHubReleaseJson, RELEASES_API_URL, RELEASES_PAGE_URL, type UpdateInfo } from '@shared/updater'
 import type {
   Announcement,
@@ -434,9 +439,11 @@ export async function loginPiazzaBrowserOnAndroid(): Promise<void> {
   if (fn) await fn()
 }
 
-export async function loginSlackOnAndroid(mode: 'email' | 'workspace'): Promise<boolean> {
-  const fn = (window as any).__lumsHubAndroidSlackLogin as ((m: 'email' | 'workspace') => Promise<boolean>) | undefined
-  return fn ? await fn(mode) : false
+export async function loginSlackOnAndroid(mode: 'email' | 'workspace'): Promise<{ ok: boolean; cancelled?: boolean }> {
+  const fn = (window as any).__lumsHubAndroidSlackLogin as
+    | ((m: 'email' | 'workspace') => Promise<{ ok: boolean; cancelled?: boolean }>)
+    | undefined
+  return fn ? await fn(mode) : { ok: false }
 }
 
 export async function loginSlackWithCookieOnAndroid(dCookie: string): Promise<void> {
@@ -845,8 +852,22 @@ export function initAndroidHubIfNeeded(): void {
         return undefined
       }
 
-      const firstSeenGrade = (id: string, fallbackIso?: string | null): string =>
-        prevLms.grades.find((g) => g.id === id)?.releasedAt ?? fallbackIso ?? new Date().toISOString()
+      const firstSeenGrade = (
+        id: string,
+        fallbackIso?: string | null,
+        courseId?: string,
+        title?: string
+      ): string => {
+        const existing = prevLms.grades.find((g) => g.id === id)
+        if (existing?.releasedAt) return existing.releasedAt
+        if (fallbackIso) return fallbackIso
+        const courseHadPriorGrades = courseId
+          ? prevLms.grades.some((g) => g.courseId === courseId)
+          : prevLms.grades.length > 0
+        if (courseHadPriorGrades) return new Date().toISOString()
+        const baseMs = Date.now() - 12 * 86400_000 + (title ? assessmentSeqOffsetMs(title) : 0)
+        return new Date(Math.min(Date.now() - 60_000, baseMs)).toISOString()
+      }
 
       // 2) Discover tool URLs per site (GradebookNG, Assignments, Samigo, Resources) in parallel
       const siteTools = new Map<string, Map<string, string>>()
@@ -957,13 +978,16 @@ export function initAndroidHubIfNeeded(): void {
           const max = Number(a.gradeScaleMaxPoints ?? a.maxGradePoint ?? a.maxPoints)
           if (isGraded && courseId) {
             const score = Number(String(grade).replace(/[^\d.]/g, ''))
+            const returnedIso =
+              toIso(mine?.dateReturned ?? mine?.dateReturnedEpochSeconds ?? mine?.timeLastModified ?? a.timeLastModified) ??
+              (Date.parse(due) <= Date.now() ? due : null)
             out.grades.push({
               id: `lms-ga-${rawId}`,
               courseId,
               title,
               score: Number.isNaN(score) ? null : score,
               max: max > 0 ? max : 100,
-              releasedAt: firstSeenGrade(`lms-ga-${rawId}`),
+              releasedAt: firstSeenGrade(`lms-ga-${rawId}`, returnedIso, courseId, title),
               source: 'lms',
               url: toolUrl(siteId, 'sakai.assignment.grades')
             })
@@ -1193,7 +1217,7 @@ export function initAndroidHubIfNeeded(): void {
                       score: Math.round(sumScore * 100) / 100,
                       max: Math.round(sumMax * 100) / 100,
                       weight: cat.weightPct,
-                      releasedAt: firstSeenGrade(id),
+                      releasedAt: firstSeenGrade(id, null, course.id, title),
                       source: 'lms',
                       url: gbUrl
                     }
@@ -1231,7 +1255,12 @@ export function initAndroidHubIfNeeded(): void {
                     classAverage: row.mean,
                     stdDev: row.sd,
                     median: row.median,
-                    releasedAt: firstSeenGrade(id, row.dueMs > 0 && row.dueMs < Date.now() ? toIso(row.dueMs) : null),
+                    releasedAt: firstSeenGrade(
+                      id,
+                      row.dueMs > 0 && row.dueMs < Date.now() ? toIso(row.dueMs) : null,
+                      course.id,
+                      row.title
+                    ),
                     source: 'lms',
                     url: gbUrl
                   }
@@ -1292,7 +1321,7 @@ export function initAndroidHubIfNeeded(): void {
                 score: Number.isNaN(score) ? null : score,
                 max: max > 0 ? max : 100,
                 weight: Number(it.weight) > 0 ? Number(it.weight) * (Number(it.weight) <= 1 ? 100 : 1) : undefined,
-                releasedAt: firstSeenGrade(id, toIso(it.dueDate)),
+                releasedAt: firstSeenGrade(id, toIso(it.dueDate), course.id, title),
                 source: 'lms',
                 url: siteUrl(siteId)
               }
@@ -1744,6 +1773,68 @@ export function initAndroidHubIfNeeded(): void {
     return new Date(now.getTime() - fallbackIndex * 3600_000).toISOString()
   }
 
+  interface RawGraphEmail {
+    id?: string
+    subject?: string
+    bodyPreview?: string
+    body?: { content?: string }
+    from?: { emailAddress?: { name?: string; address?: string } }
+    receivedDateTime?: string
+    webLink?: string
+    importance?: string
+  }
+
+  const parseOutlookGraphMessages = (graphMessages: RawGraphEmail[], knownCourses: Course[]): Email[] => {
+    const prevById = new Map((persisted.bySource.outlook?.emails ?? []).map((e) => [e.id, e]))
+    const out: Email[] = []
+    const seenIds = new Set<string>()
+    for (const m of graphMessages) {
+      const subject = String(m.subject ?? '(No subject)').trim()
+      const preview = String(m.bodyPreview ?? '').trim()
+      const rawBody = String(m.body?.content ?? '')
+      const fullBody = rawBody ? stripHtml(rawBody) : preview
+      const links = extractLinksPhone(rawBody || preview)
+      const fromAddr = String(m.from?.emailAddress?.address ?? '').trim()
+      const fromName = String(m.from?.emailAddress?.name ?? (fromAddr || 'Outlook'))
+        .replace(/^\d{7,8}\s+/, '')
+        .trim()
+      const combined = `${subject} ${preview} ${fromName} ${fromAddr}`
+      let courseId: string | undefined
+      for (const c of knownCourses) {
+        const re = new RegExp(`\\b${c.code.replace(/\s+/g, '\\s*[-_]?\\s*')}\\b`, 'i')
+        if (re.test(combined)) {
+          courseId = c.id
+          break
+        }
+        if (c.instructor && c.instructor.length >= 5 && fromName.toLowerCase().includes(c.instructor.toLowerCase())) {
+          courseId = c.id
+          break
+        }
+      }
+      const id = `out-mob-g-${shortHash(String(m.id ?? '') + subject + String(m.receivedDateTime ?? ''))}`
+      if (seenIds.has(id)) continue
+      seenIds.add(id)
+      const old = prevById.get(id)
+      out.push({
+        id,
+        from: fromAddr,
+        fromName,
+        subject,
+        preview: preview.slice(0, 280),
+        body: fullBody || old?.body,
+        links: links.length ? links : old?.links,
+        convId: String(m.id ?? ''),
+        receivedAt: toIso(m.receivedDateTime) ?? old?.receivedAt ?? new Date().toISOString(),
+        important: m.importance === 'high' || !!courseId,
+        courseId,
+        url: m.webLink || 'https://outlook.cloud.microsoft/mail/',
+        source: 'outlook'
+      })
+    }
+    out.sort((a, b) => b.receivedAt.localeCompare(a.receivedAt))
+    return out.slice(0, 80)
+  }
+
   const parseOutlookDomMessages = (
     domMessages: { id: string; aria: string; text: string }[],
     knownCourses: Course[]
@@ -1760,16 +1851,37 @@ export function initAndroidHubIfNeeded(): void {
         .filter((s) => s.length > 0)
       const lines = rawLines.length > 2 && /^[A-Z0-9]{1,3}$/.test(rawLines[0]) ? rawLines.slice(1) : rawLines
       if (lines.length < 2) continue
-      const fromName = (lines[0] ?? 'Outlook')
+      let fromName = (lines[0] ?? 'Outlook')
         .replace(/^\d{7,8}\s+/, '')
         .replace(/^[a-z0-9._-]+\s+(?=[A-Z])/, '')
         .trim()
-      const subject = lines[1] ?? '(No subject)'
+      let subject = lines[1] ?? '(No subject)'
       let receivedAt = new Date(Date.now() - idx * 60_000).toISOString()
       let previewStartIdx = 2
-      if (lines[2] && isOutlookTimeLinePhone(lines[2])) {
+      let hasExplicitTime = false
+      if (isOutlookTimeLinePhone(subject)) {
+        receivedAt = parseOutlookTimeLinePhone(subject, idx)
+        hasExplicitTime = true
+        const ariaParts = String(row.aria ?? '')
+          .replace(/^(?:unread|flagged|pinned|collapsed|expanded|has attachment)[,\s]+/gi, '')
+          .split(/\s{2,}|,\s+/)
+          .map((s) => s.trim())
+          .filter((s) => s.length > 1 && !isOutlookTimeLinePhone(s))
+        if (ariaParts.length >= 2 && ariaParts[0].toLowerCase() !== lines[0].toLowerCase()) {
+          fromName = ariaParts[0].replace(/^\d{7,8}\s+/, '').trim()
+          subject = lines[0]
+        } else {
+          subject = lines[2] && !isOutlookTimeLinePhone(lines[2]) ? lines[2] : lines[0]
+          if (subject === lines[2]) previewStartIdx = 3
+        }
+      } else if (lines[2] && isOutlookTimeLinePhone(lines[2])) {
         receivedAt = parseOutlookTimeLinePhone(lines[2], idx)
         previewStartIdx = 3
+        hasExplicitTime = true
+      } else if (lines[3] && isOutlookTimeLinePhone(lines[3])) {
+        receivedAt = parseOutlookTimeLinePhone(lines[3], idx)
+        previewStartIdx = 4
+        hasExplicitTime = true
       }
       const preview = lines.slice(previewStartIdx).join(' ').slice(0, 280)
       const combined = `${subject} ${preview} ${fromName}`
@@ -1804,7 +1916,7 @@ export function initAndroidHubIfNeeded(): void {
         body: old?.body,
         links: old?.links,
         convId: String(row.id || ''),
-        receivedAt: lines[2] && isOutlookTimeLinePhone(lines[2]) ? receivedAt : (old?.receivedAt ?? receivedAt),
+        receivedAt: hasExplicitTime ? receivedAt : (old?.receivedAt ?? receivedAt),
         important,
         courseId,
         url: 'https://outlook.cloud.microsoft/mail/',
@@ -1825,6 +1937,7 @@ export function initAndroidHubIfNeeded(): void {
     prefetched?: {
       ok: boolean
       accountName?: string
+      messages?: RawGraphEmail[]
       domMessages?: { id: string; aria: string; text: string }[]
     },
     silentBackground = false
@@ -1837,15 +1950,23 @@ export function initAndroidHubIfNeeded(): void {
 
     const skipHeavyWebView =
       !prefetched &&
-      out.emails.length >= 12 &&
+      out.emails.length >= 25 &&
       Date.now() - lastOutlookWebSyncAt < 5 * 60_000
 
     if ((prefetched || creds.outlookConnected) && !skipHeavyWebView) {
       try {
-        const res = prefetched ?? (await WebSession.syncOutlook())
+        const res = (prefetched ?? (await WebSession.syncOutlook())) as {
+          ok: boolean
+          expired?: boolean
+          accountName?: string
+          messages?: RawGraphEmail[]
+          domMessages?: { id: string; aria: string; text: string }[]
+        }
         if (res.ok) {
           lastOutlookWebSyncAt = Date.now()
-          if (Array.isArray(res.domMessages) && res.domMessages.length > 0) {
+          if (Array.isArray(res.messages) && res.messages.length > 0) {
+            out.emails = parseOutlookGraphMessages(res.messages, known)
+          } else if (Array.isArray(res.domMessages) && res.domMessages.length > 0) {
             out.emails = parseOutlookDomMessages(res.domMessages, known)
           }
           persisted.bySource.outlook = out
@@ -2572,14 +2693,17 @@ export function initAndroidHubIfNeeded(): void {
     }
   }
 
-  ;(window as any).__lumsHubAndroidSlackLogin = async (mode: 'email' | 'workspace'): Promise<boolean> => {
+  ;(window as any).__lumsHubAndroidSlackLogin = async (
+    mode: 'email' | 'workspace'
+  ): Promise<{ ok: boolean; cancelled?: boolean }> => {
     const res = await WebSession.connectSlack({ mode })
     if (res.ok) {
+      saveCreds({ ...loadCreds(), slackConnected: true })
       await syncSlackOnPhone(res)
       emit()
-      return true
+      return { ok: true }
     }
-    return false
+    return { ok: false, cancelled: !!res.cancelled }
   }
 
   ;(window as any).__lumsHubAndroidSlackCookie = async (rawCookie: string) => {

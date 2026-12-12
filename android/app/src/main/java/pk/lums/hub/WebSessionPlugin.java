@@ -283,12 +283,14 @@ public class WebSessionPlugin extends Plugin {
         }
     }
 
-    private static String getMergedSlackCookieHeader() {
+    private static String getMergedSlackCookieHeader(String extraUrl) {
         CookieManager cm = CookieManager.getInstance();
         String c1 = cm.getCookie("https://slack.com");
         String c2 = cm.getCookie("https://app.slack.com");
+        String c3 = cm.getCookie("https://my.slack.com");
+        String c4 = (extraUrl != null && extraUrl.contains("slack.com")) ? cm.getCookie(extraUrl) : null;
         Map<String, String> map = new HashMap<>();
-        for (String src : new String[] { c1, c2 }) {
+        for (String src : new String[] { c1, c2, c3, c4 }) {
             if (src == null) continue;
             for (String part : src.split(";")) {
                 String t = part.trim();
@@ -306,21 +308,64 @@ public class WebSessionPlugin extends Plugin {
         return sb.toString();
     }
 
-    private static String extractSlackDCookie() {
-        String header = getMergedSlackCookieHeader();
+    private static String getMergedSlackCookieHeader() {
+        return getMergedSlackCookieHeader(null);
+    }
+
+    private static boolean isValidSlackDCookieValue(String v) {
+        if (v == null || v.isEmpty()) return false;
+        if (v.contains("xoxd-")) return true;
+        try {
+            return java.net.URLDecoder.decode(v, "UTF-8").contains("xoxd-");
+        } catch (Exception e) {
+            return false;
+        }
+    }
+
+    private static String extractSlackDCookie(String extraUrl) {
+        String header = getMergedSlackCookieHeader(extraUrl);
         for (String part : header.split(";")) {
             String t = part.trim();
             if (t.startsWith("d=")) {
                 String v = t.substring(2).trim();
-                if (v.contains("xoxd-")) return v;
+                if (isValidSlackDCookieValue(v)) return v;
             }
         }
         return null;
     }
 
+    private static String extractSlackDCookie() {
+        return extractSlackDCookie(null);
+    }
+
     private static boolean hasSlackAuthCookie() {
         return extractSlackDCookie() != null;
     }
+
+    private static final String SLACK_EXTRACT_TEAMS_JS =
+        "(function() {" +
+        "  try {" +
+        "    var teams = [];" +
+        "    var raw = localStorage.getItem('localConfig_v2') || localStorage.getItem('localConfig_v3');" +
+        "    if (raw) {" +
+        "      try {" +
+        "        var cfg = JSON.parse(raw);" +
+        "        var tobj = (cfg && cfg.teams) ? cfg.teams : {};" +
+        "        Object.keys(tobj).forEach(function(k) {" +
+        "          var t = tobj[k];" +
+        "          if (t && t.token && String(t.token).indexOf('xox') === 0) {" +
+        "            teams.push({ id: t.id || k, name: t.name || t.team_name || 'Slack', token: t.token, userId: t.user_id || '' });" +
+        "          }" +
+        "        });" +
+        "      } catch(e) {}" +
+        "    }" +
+        "    if (teams.length === 0 && window.boot_data && window.boot_data.api_token && String(window.boot_data.api_token).indexOf('xox') === 0) {" +
+        "      teams.push({ id: window.boot_data.team_id || 'T0', name: (window.boot_data.team_name || document.title || 'Slack').replace(/\\s*-\\s*Slack$/i, ''), token: window.boot_data.api_token, userId: window.boot_data.user_id || '' });" +
+        "    }" +
+        "    var ssbLinks = Array.prototype.slice.call(document.querySelectorAll('a[href]')).map(function(a){ return a.href; }).filter(function(h){ return /\\.slack\\.com\\/(ssb\\/redirect|messages|client)/i.test(h); });" +
+        "    return JSON.stringify({ teams: teams, ssbLinks: ssbLinks.slice(0, 10) });" +
+        "  } catch(e) { return JSON.stringify({ teams: [], ssbLinks: [] }); }" +
+        "})()";
 
     private static void applySlackDCookie(String dValue) {
         if (dValue == null || dValue.trim().isEmpty()) return;
@@ -361,7 +406,7 @@ public class WebSessionPlugin extends Plugin {
         "  try {" +
         "    var u = window.location.href || '';" +
         "    if (/login\\.microsoftonline\\.com|login\\.live\\.com/i.test(u)) return JSON.stringify({ ready: false, loginPage: true });" +
-        "    var accountName = null; var emailAddr = null;" +
+        "    var accountName = null; var emailAddr = null; var graphToken = null;" +
         "    var tm = (document.title || '').match(/^Mail\\s*-\\s*(.+?)\\s*-\\s*Outlook/i);" +
         "    var titleName = tm ? tm[1].trim() : null;" +
         "    var stores = [window.localStorage, window.sessionStorage];" +
@@ -375,6 +420,12 @@ public class WebSessionPlugin extends Plugin {
         "          if (v && v[0] === '{') {" +
         "            try {" +
         "              var obj = JSON.parse(v);" +
+        "              if (obj && obj.credentialType === 'AccessToken' && obj.secret) {" +
+        "                var tgt = String(obj.target || '').toLowerCase();" +
+        "                if (tgt.indexOf('graph.microsoft.com') >= 0 && (tgt.indexOf('mail') >= 0 || tgt.indexOf('calendars') >= 0)) {" +
+        "                  graphToken = obj.secret;" +
+        "                }" +
+        "              }" +
         "              if (obj && obj.username && obj.username.indexOf('@') >= 0) {" +
         "                emailAddr = obj.username;" +
         "                accountName = obj.name ? (obj.name + ' (' + obj.username + ')') : obj.username;" +
@@ -385,6 +436,23 @@ public class WebSessionPlugin extends Plugin {
         "      } catch(e) {}" +
         "    }" +
         "    if (!accountName) accountName = (titleName && emailAddr) ? (titleName + ' (' + emailAddr + ')') : (titleName || emailAddr);" +
+        "    if (graphToken && !window.__lumsGraphTried) {" +
+        "      if (!window.__lumsGraphPending) {" +
+        "        window.__lumsGraphPending = true;" +
+        "        fetch('https://graph.microsoft.com/v1.0/me/messages?$top=60&$select=id,subject,bodyPreview,body,from,receivedDateTime,webLink,importance,isRead', {" +
+        "          headers: { Authorization: 'Bearer ' + graphToken }" +
+        "        }).then(function(r){ return r.ok ? r.json() : null; }).then(function(j){" +
+        "          if (j && Array.isArray(j.value) && j.value.length > 0) window.__lumsGraphResult = j.value;" +
+        "          window.__lumsGraphTried = true; window.__lumsGraphPending = false;" +
+        "        }).catch(function(){ window.__lumsGraphTried = true; window.__lumsGraphPending = false; });" +
+        "      }" +
+        "      if (window.__lumsGraphPending) return JSON.stringify({ ready: false, collecting: true });" +
+        "    }" +
+        "    if (window.__lumsGraphResult && window.__lumsGraphResult.length > 0) {" +
+        "      var gMsgs = window.__lumsGraphResult;" +
+        "      window.__lumsGraphResult = null; window.__lumsGraphTried = false;" +
+        "      return JSON.stringify({ ready: true, mode: 'graph', accountName: accountName || 'Outlook', messages: gMsgs });" +
+        "    }" +
         "    var sels = ['[data-convid]', '[role=\"listbox\"] [role=\"option\"]', '[role=\"grid\"] [role=\"row\"][aria-label]', 'div[draggable=\"true\"][aria-label]'];" +
         "    var rows = [];" +
         "    for (var si = 0; si < sels.length; si++) {" +
@@ -392,9 +460,14 @@ public class WebSessionPlugin extends Plugin {
         "      if (found.length > 0) { rows = found; break; }" +
         "    }" +
         "    if (rows.length === 0) return JSON.stringify({ ready: false });" +
+        "    window.__lumsHydrateTicks = (window.__lumsHydrateTicks || 0) + 1;" +
+        "    if (rows.length <= 4 && window.__lumsHydrateTicks < 3) {" +
+        "      return JSON.stringify({ ready: false, collecting: true });" +
+        "    }" +
         "    window.__lumsMailSeen = window.__lumsMailSeen || {};" +
         "    window.__lumsMailList = window.__lumsMailList || [];" +
         "    window.__lumsScrollStep = window.__lumsScrollStep || 0;" +
+        "    window.__lumsTabPhase = window.__lumsTabPhase || 'focused';" +
         "    for (var ri = 0; ri < rows.length; ri++) {" +
         "      var el = rows[ri];" +
         "      var txt = (el.innerText || '').trim();" +
@@ -407,20 +480,48 @@ public class WebSessionPlugin extends Plugin {
         "        window.__lumsMailList.push({ id: cid || ('dom-' + window.__lumsMailList.length), aria: aria, text: txt });" +
         "      }" +
         "    }" +
-        "    var sc = rows[0].parentElement;" +
-        "    while (sc && sc !== document.body && sc.scrollHeight <= sc.clientHeight + 20) { sc = sc.parentElement; }" +
-        "    if (sc && sc !== document.body && window.__lumsScrollStep < 6 && window.__lumsMailList.length < 55) {" +
+        "    function findScroller(startEl) {" +
+        "      var cur = startEl ? startEl.parentElement : null;" +
+        "      while (cur && cur !== document.body && cur !== document.documentElement) {" +
+        "        var st = window.getComputedStyle(cur);" +
+        "        if ((st.overflowY === 'auto' || st.overflowY === 'scroll') && cur.scrollHeight > cur.clientHeight + 20) return cur;" +
+        "        cur = cur.parentElement;" +
+        "      }" +
+        "      cur = startEl ? startEl.parentElement : null;" +
+        "      while (cur && cur !== document.body && cur !== document.documentElement) {" +
+        "        if (cur.scrollHeight > cur.clientHeight + 40 && cur.clientHeight > 80) return cur;" +
+        "        cur = cur.parentElement;" +
+        "      }" +
+        "      return null;" +
+        "    }" +
+        "    var sc = findScroller(rows[0]);" +
+        "    var maxSteps = window.__lumsTabPhase === 'other' ? 6 : 10;" +
+        "    if (sc && window.__lumsScrollStep < maxSteps && window.__lumsMailList.length < 65) {" +
         "      var maxTop = sc.scrollHeight - sc.clientHeight;" +
         "      if (maxTop > 10 && sc.scrollTop < maxTop - 8) {" +
+        "        var prevTop = sc.scrollTop;" +
         "        window.__lumsScrollStep++;" +
-        "        sc.scrollTop = Math.min(maxTop, sc.scrollTop + Math.max(480, Math.floor(sc.clientHeight * 0.85)));" +
+        "        sc.scrollTop = Math.min(maxTop, prevTop + Math.max(480, Math.floor(sc.clientHeight * 0.85)));" +
         "        sc.dispatchEvent(new Event('scroll', { bubbles: true }));" +
-        "        return JSON.stringify({ ready: false, collecting: true, count: window.__lumsMailList.length });" +
+        "        if (sc.scrollTop !== prevTop) {" +
+        "          return JSON.stringify({ ready: false, collecting: true, count: window.__lumsMailList.length });" +
+        "        }" +
         "      }" +
         "    }" +
-        "    if (sc && sc !== document.body) sc.scrollTop = 0;" +
-        "    var outList = window.__lumsMailList.slice(0, 60);" +
-        "    window.__lumsMailSeen = {}; window.__lumsMailList = []; window.__lumsScrollStep = 0;" +
+        "    if (sc) sc.scrollTop = 0;" +
+        "    var focusedTab = document.querySelector('button[name=\"Focused\"], [role=\"tab\"][aria-label*=\"Focused\" i], button[aria-label*=\"Focused\" i]');" +
+        "    var otherTab = document.querySelector('button[name=\"Other\"], [role=\"tab\"][aria-label*=\"Other\" i], button[aria-label*=\"Other\" i]');" +
+        "    if (window.__lumsTabPhase === 'focused' && otherTab && window.__lumsMailList.length < 65) {" +
+        "      window.__lumsTabPhase = 'other';" +
+        "      window.__lumsScrollStep = 0;" +
+        "      otherTab.click();" +
+        "      return JSON.stringify({ ready: false, collecting: true, count: window.__lumsMailList.length });" +
+        "    }" +
+        "    if (window.__lumsTabPhase === 'other' && focusedTab) {" +
+        "      try { focusedTab.click(); } catch(e) {}" +
+        "    }" +
+        "    var outList = window.__lumsMailList.slice(0, 65);" +
+        "    window.__lumsMailSeen = {}; window.__lumsMailList = []; window.__lumsScrollStep = 0; window.__lumsTabPhase = 'focused'; window.__lumsHydrateTicks = 0; window.__lumsGraphTried = false;" +
         "    return JSON.stringify({ ready: true, mode: 'dom', accountName: accountName || 'Outlook', domMessages: outList });" +
         "  } catch(e) { return JSON.stringify({ ready: false }); }" +
         "})()";
@@ -1105,7 +1206,7 @@ public class WebSessionPlugin extends Plugin {
                             }
                         } catch (Exception ignored) {}
 
-                        if (attempts[0] >= 22) {
+                        if (attempts[0] >= 36) {
                             settled[0] = true;
                             JSObject out = new JSObject();
                             out.put("ok", hasOutlookSessionCookie());
@@ -1113,7 +1214,7 @@ public class WebSessionPlugin extends Plugin {
                             out.put("domMessages", new JSONArray());
                             call.resolve(out);
                         } else {
-                            mainHandler.postDelayed(this, collecting ? 380 : 1200);
+                            mainHandler.postDelayed(this, collecting ? 420 : 1200);
                         }
                     });
                 }
@@ -1285,10 +1386,9 @@ public class WebSessionPlugin extends Plugin {
             s.setJavaScriptEnabled(true);
             s.setDomStorageEnabled(true);
             s.setDatabaseEnabled(true);
-            s.setSupportMultipleWindows(false);
+            // Intercept window.open / target="_blank" inside THIS WebView so Android NEVER bounces login out to Chrome!
+            s.setSupportMultipleWindows(true);
             s.setJavaScriptCanOpenWindowsAutomatically(true);
-            // CRITICAL: Desktop Chrome UA prevents Slack from blocking mobile web or demanding the Play Store app,
-            // while setUseWideViewPort(false) keeps a 1:1 phone CSS width so inputs and 6-digit boxes are full-size!
             s.setUseWideViewPort(false);
             s.setLoadWithOverviewMode(false);
             s.setTextZoom(100);
@@ -1298,17 +1398,88 @@ public class WebSessionPlugin extends Plugin {
 
             final Runnable[] pollHolder = new Runnable[1];
             final Dialog[] dialogHolder = new Dialog[1];
+            final int[] postCookieTicks = {0};
+            final boolean[] navigatedToAppAfterCookie = {false};
 
             final Runnable checkSlackAuthed = () -> {
                 if (settled[0]) return;
-                if (hasSlackAuthCookie()) {
-                    settled[0] = true;
-                    if (pollHolder[0] != null) mainHandler.removeCallbacks(pollHolder[0]);
-                    CookieManager.getInstance().flush();
-                    dialogHolder[0].dismiss();
-                    wv.destroy();
-                    syncSlack(call);
+                String curUrl = wv.getUrl() != null ? wv.getUrl() : "";
+                String foundD = extractSlackDCookie(curUrl);
+                if (foundD != null) {
+                    applySlackDCookie(foundD);
                 }
+                wv.evaluateJavascript(SLACK_EXTRACT_TEAMS_JS, raw -> {
+                    if (settled[0]) return;
+                    JSONArray liveTeams = new JSONArray();
+                    JSONArray liveLinks = new JSONArray();
+                    try {
+                        String jsStr = unquoteJsResult(raw);
+                        if (jsStr != null && jsStr.startsWith("{")) {
+                            JSONObject parsed = new JSONObject(jsStr);
+                            if (parsed.optJSONArray("teams") != null) liveTeams = parsed.optJSONArray("teams");
+                            if (parsed.optJSONArray("ssbLinks") != null) liveLinks = parsed.optJSONArray("ssbLinks");
+                        }
+                    } catch (Exception ignored) {}
+
+                    boolean hasTeams = liveTeams != null && liveTeams.length() > 0;
+                    boolean hasLinks = liveLinks != null && liveLinks.length() > 0;
+                    boolean hasD = hasSlackAuthCookie();
+
+                    if (hasD && !hasTeams && !hasLinks) {
+                        postCookieTicks[0]++;
+                        if (!navigatedToAppAfterCookie[0] && postCookieTicks[0] >= 3 && (curUrl.contains("/signin") || curUrl.contains("checkcookie"))) {
+                            navigatedToAppAfterCookie[0] = true;
+                            wv.loadUrl(SLACK_APP_URL);
+                            return;
+                        }
+                        if (postCookieTicks[0] < 8) {
+                            return;
+                        }
+                    }
+
+                    if (hasTeams || (hasD && (hasLinks || postCookieTicks[0] >= 8))) {
+                        settled[0] = true;
+                        if (pollHolder[0] != null) mainHandler.removeCallbacks(pollHolder[0]);
+                        CookieManager.getInstance().flush();
+                        final JSONArray finalTeams = liveTeams;
+                        final JSONArray finalLinks = liveLinks;
+                        final String cookieHdr = getMergedSlackCookieHeader(curUrl);
+                        dialogHolder[0].dismiss();
+                        wv.destroy();
+
+                        if (hasTeams) {
+                            ioPool.execute(() -> {
+                                JSObject direct = runSlackSyncWithTeams(finalTeams, cookieHdr);
+                                if (direct != null) {
+                                    call.resolve(direct);
+                                } else {
+                                    syncSlack(call);
+                                }
+                            });
+                        } else if (hasLinks) {
+                            ioPool.execute(() -> {
+                                List<String> urls = new ArrayList<>();
+                                for (int i = 0; i < finalLinks.length(); i++) {
+                                    String u = finalLinks.optString(i, "");
+                                    if (!u.isEmpty()) urls.add(u);
+                                }
+                                List<JSONObject> resolved = resolveSlackSsbUrlsHttp(urls, cookieHdr);
+                                if (!resolved.isEmpty()) {
+                                    JSONArray arr = new JSONArray();
+                                    for (JSONObject o : resolved) arr.put(o);
+                                    JSObject res = runSlackSyncWithTeams(arr, cookieHdr);
+                                    if (res != null) {
+                                        call.resolve(res);
+                                        return;
+                                    }
+                                }
+                                syncSlack(call);
+                            });
+                        } else {
+                            syncSlack(call);
+                        }
+                    }
+                });
             };
 
             wv.setWebViewClient(new WebViewClient() {
@@ -1318,7 +1489,7 @@ public class WebSessionPlugin extends Plugin {
                     if (url.contains("accounts.google.com") || url.contains("appleid.apple.com")) {
                         Toast.makeText(
                             activity,
-                            "Enter your email in Slack's Email box below — Slack will send a 6-digit login code!",
+                            "Enter your email in Slack's Email box below — Slack sends a 6-digit code!",
                             Toast.LENGTH_LONG
                         ).show();
                         return true;
@@ -1330,7 +1501,7 @@ public class WebSessionPlugin extends Plugin {
                         }
                         return false;
                     }
-                    // Block slack:// and intent:// app redirects and immediately check if auth cookie landed
+                    // Block slack:// and intent:// external app/browser redirects and keep session inside WebView!
                     mainHandler.postDelayed(checkSlackAuthed, 200);
                     return true;
                 }
@@ -1339,10 +1510,19 @@ public class WebSessionPlugin extends Plugin {
                 public void onPageFinished(WebView view, String url) {
                     checkSlackAuthed.run();
                     if (settled[0]) return;
-                    // Hide Google/Apple buttons (which fail in Android WebViews) and highlight email input
+                    // Force all window.open / target="_blank" workspace buttons to navigate inside THIS WebView (never Chrome!)
                     String helperJs =
                         "(function() {" +
                         "  try {" +
+                        "    window.open = function(u) { if (u && typeof u === 'string' && /^https?:/i.test(u)) { window.location.href = u; } return window; };" +
+                        "    Array.prototype.slice.call(document.querySelectorAll('a[target=\"_blank\"]')).forEach(function(a){ a.removeAttribute('target'); });" +
+                        "    if (!window.__lumsBlankHook) {" +
+                        "      window.__lumsBlankHook = true;" +
+                        "      document.addEventListener('click', function(e) {" +
+                        "        var a = e.target && e.target.closest ? e.target.closest('a[target=\"_blank\"]') : null;" +
+                        "        if (a && a.href && /^https?:/i.test(a.href)) { a.removeAttribute('target'); }" +
+                        "      }, true);" +
+                        "    }" +
                         "    var st = document.getElementById('__lums_slack_css');" +
                         "    if (!st) {" +
                         "      st = document.createElement('style');" +
@@ -1350,14 +1530,34 @@ public class WebSessionPlugin extends Plugin {
                         "      st.textContent = '#google_login_button, [data-qa=\"google_login_button\"], #apple_login_button, [data-qa=\"apple_login_button\"], .c-google_login, .c-apple_login, .c-horizontal_content_rule, [data-qa=\"ssb_redirect_open_in_app\"] { display: none !important; } body { padding-top: 4px !important; }';" +
                         "      document.head.appendChild(st);" +
                         "    }" +
-                        "    var inp = document.querySelector('input[type=\"email\"], input[data-qa=\"signin_email_input\"], input[data-qa=\" signin_domain_input\"], input[name=\"domain\"]');" +
+                        "    var inp = document.querySelector('input[type=\"email\"], input[data-qa=\"signin_email_input\"], input[data-qa=\"signin_domain_input\"], input[name=\"domain\"]');" +
                         "    if (inp && !window.__lumsFocused) { window.__lumsFocused = true; inp.focus(); }" +
                         "  } catch(e) {}" +
                         "})()";
                     view.evaluateJavascript(helperJs, null);
                 }
             });
-            wv.setWebChromeClient(new WebChromeClient());
+            wv.setWebChromeClient(new WebChromeClient() {
+                @Override
+                public boolean onCreateWindow(WebView view, boolean isDialog, boolean isUserGesture, android.os.Message resultMsg) {
+                    WebView child = new WebView(activity);
+                    child.setWebViewClient(new WebViewClient() {
+                        @Override
+                        public boolean shouldOverrideUrlLoading(WebView v, WebResourceRequest req) {
+                            String u = req.getUrl() != null ? req.getUrl().toString() : "";
+                            if (u.startsWith("http://") || u.startsWith("https://")) {
+                                wv.loadUrl(u);
+                            }
+                            v.destroy();
+                            return true;
+                        }
+                    });
+                    WebView.WebViewTransport transport = (WebView.WebViewTransport) resultMsg.obj;
+                    transport.setWebView(child);
+                    resultMsg.sendToTarget();
+                    return true;
+                }
+            });
 
             String banner = "workspace".equalsIgnoreCase(mode)
                 ? "Enter your workspace domain (e.g. cs200-fall26), then sign in with email & password."
@@ -1480,57 +1680,15 @@ public class WebSessionPlugin extends Plugin {
         return new JSONObject(sb.toString());
     }
 
-    private static List<JSONObject> discoverSlackTeamsHttp(String cookieHeader) {
+    private static List<JSONObject> resolveSlackSsbUrlsHttp(List<String> ssbUrls, String cookieHeader) {
         List<JSONObject> teams = new ArrayList<>();
         Set<String> seenIds = new LinkedHashSet<>();
-        Set<String> ssbUrls = new LinkedHashSet<>();
-
-        Pattern ssbPat = Pattern.compile("https://[a-zA-Z0-9-]+\\.slack\\.com/ssb/redirect[^\"'\\s<>]*", Pattern.CASE_INSENSITIVE);
         Pattern tokPat = Pattern.compile("xoxc-[0-9a-zA-Z-]+");
         Pattern teamIdPat = Pattern.compile("\"team_id\"\\s*:\\s*\"(T[A-Z0-9]+)\"|/client/(T[A-Z0-9]+)", Pattern.CASE_INSENSITIVE);
         Pattern teamNamePat = Pattern.compile("\"team_name\"\\s*:\\s*\"([^\"]+)\"");
         Pattern userIdPat = Pattern.compile("\"user_id\"\\s*:\\s*\"(U[A-Z0-9]+)\"");
         Pattern domainPat = Pattern.compile("https?://([a-zA-Z0-9-]+)\\.slack\\.com", Pattern.CASE_INSENSITIVE);
 
-        String[] discoveryPages = new String[] {
-            "https://slack.com/signin",
-            "https://my.slack.com/ssb/signin_redirect",
-            "https://app.slack.com/"
-        };
-
-        for (String pageUrl : discoveryPages) {
-            try {
-                String html = httpGetWithCookies(pageUrl, cookieHeader);
-                if (html.isEmpty()) continue;
-
-                // Direct token in page
-                Matcher directTok = tokPat.matcher(html);
-                Matcher directTid = teamIdPat.matcher(html);
-                if (directTok.find() && directTid.find()) {
-                    String tid = directTid.group(1) != null ? directTid.group(1) : directTid.group(2);
-                    if (tid != null && !seenIds.contains(tid)) {
-                        seenIds.add(tid);
-                        Matcher nm = teamNamePat.matcher(html);
-                        Matcher um = userIdPat.matcher(html);
-                        JSONObject t = new JSONObject();
-                        t.put("id", tid);
-                        t.put("name", nm.find() ? nm.group(1) : "Slack");
-                        t.put("token", directTok.group(0));
-                        t.put("userId", um.find() ? um.group(1) : "");
-                        teams.add(t);
-                    }
-                }
-
-                Matcher m = ssbPat.matcher(html);
-                while (m.find()) {
-                    String link = m.group(0).replace("&amp;", "&");
-                    ssbUrls.add(link);
-                }
-                if (!ssbUrls.isEmpty()) break;
-            } catch (Exception ignored) {}
-        }
-
-        // Prioritize current semester workspaces if there are many
         List<String> orderedLinks = new ArrayList<>();
         for (String u : ssbUrls) {
             if (u.matches("(?i).*(26|27|fall|spring).*")) orderedLinks.add(u);
@@ -1565,6 +1723,58 @@ public class WebSessionPlugin extends Plugin {
                 teams.add(t);
             } catch (Exception ignored) {}
         }
+        return teams;
+    }
+
+    private static List<JSONObject> discoverSlackTeamsHttp(String cookieHeader) {
+        List<JSONObject> teams = new ArrayList<>();
+        Set<String> seenIds = new LinkedHashSet<>();
+        Set<String> ssbUrls = new LinkedHashSet<>();
+
+        Pattern ssbPat = Pattern.compile("https://[a-zA-Z0-9-]+\\.slack\\.com/ssb/redirect[^\"'\\s<>]*", Pattern.CASE_INSENSITIVE);
+        Pattern tokPat = Pattern.compile("xoxc-[0-9a-zA-Z-]+");
+        Pattern teamIdPat = Pattern.compile("\"team_id\"\\s*:\\s*\"(T[A-Z0-9]+)\"|/client/(T[A-Z0-9]+)", Pattern.CASE_INSENSITIVE);
+        Pattern teamNamePat = Pattern.compile("\"team_name\"\\s*:\\s*\"([^\"]+)\"");
+        Pattern userIdPat = Pattern.compile("\"user_id\"\\s*:\\s*\"(U[A-Z0-9]+)\"");
+
+        String[] discoveryPages = new String[] {
+            "https://slack.com/signin",
+            "https://my.slack.com/ssb/signin_redirect",
+            "https://app.slack.com/"
+        };
+
+        for (String pageUrl : discoveryPages) {
+            try {
+                String html = httpGetWithCookies(pageUrl, cookieHeader);
+                if (html.isEmpty()) continue;
+
+                Matcher directTok = tokPat.matcher(html);
+                Matcher directTid = teamIdPat.matcher(html);
+                if (directTok.find() && directTid.find()) {
+                    String tid = directTid.group(1) != null ? directTid.group(1) : directTid.group(2);
+                    if (tid != null && !seenIds.contains(tid)) {
+                        seenIds.add(tid);
+                        Matcher nm = teamNamePat.matcher(html);
+                        Matcher um = userIdPat.matcher(html);
+                        JSONObject t = new JSONObject();
+                        t.put("id", tid);
+                        t.put("name", nm.find() ? nm.group(1) : "Slack");
+                        t.put("token", directTok.group(0));
+                        t.put("userId", um.find() ? um.group(1) : "");
+                        teams.add(t);
+                    }
+                }
+
+                Matcher m = ssbPat.matcher(html);
+                while (m.find()) {
+                    String link = m.group(0).replace("&amp;", "&");
+                    ssbUrls.add(link);
+                }
+                if (!ssbUrls.isEmpty()) break;
+            } catch (Exception ignored) {}
+        }
+
+        teams.addAll(resolveSlackSsbUrlsHttp(new ArrayList<>(ssbUrls), cookieHeader));
         return teams;
     }
 
@@ -1811,55 +2021,75 @@ public class WebSessionPlugin extends Plugin {
             wv.loadUrl(SLACK_APP_URL);
 
             final int[] attempts = {0};
+            final boolean[] jumpedWorkspace = {false};
             Runnable poll = new Runnable() {
                 @Override
                 public void run() {
                     if (settled[0]) return;
                     attempts[0]++;
-                    String js =
-                        "(function() {" +
-                        "  var raw = localStorage.getItem('localConfig_v2') || localStorage.getItem('localConfig_v3');" +
-                        "  var teams = [];" +
-                        "  if (raw) {" +
-                        "    try {" +
-                        "      var cfg = JSON.parse(raw);" +
-                        "      var tobj = (cfg && cfg.teams) ? cfg.teams : {};" +
-                        "      Object.keys(tobj).forEach(function(k) {" +
-                        "        var t = tobj[k];" +
-                        "        if (t && t.token && String(t.token).indexOf('xox') === 0) {" +
-                        "          teams.push({ id: t.id || k, name: t.name || t.team_name || 'Slack', token: t.token, userId: t.user_id || '' });" +
-                        "        }" +
-                        "      });" +
-                        "    } catch(e) {}" +
-                        "  }" +
-                        "  if (teams.length === 0 && window.boot_data && window.boot_data.api_token) {" +
-                        "    teams.push({ id: window.boot_data.team_id || 'T0', name: document.title || 'Slack', token: window.boot_data.api_token, userId: window.boot_data.user_id || '' });" +
-                        "  }" +
-                        "  return teams.length > 0 ? JSON.stringify(teams) : 'WAIT';" +
-                        "})()";
-
-                    wv.evaluateJavascript(js, raw -> {
+                    wv.evaluateJavascript(SLACK_EXTRACT_TEAMS_JS, raw -> {
                         if (settled[0]) return;
-                        String val = unquoteJsResult(raw);
-                        if (val != null && val.startsWith("[")) {
+                        JSONArray liveTeams = null;
+                        JSONArray liveLinks = null;
+                        try {
+                            String val = unquoteJsResult(raw);
+                            if (val != null && val.startsWith("{")) {
+                                JSONObject parsed = new JSONObject(val);
+                                liveTeams = parsed.optJSONArray("teams");
+                                liveLinks = parsed.optJSONArray("ssbLinks");
+                            }
+                        } catch (Exception ignored) {}
+
+                        if (liveTeams != null && liveTeams.length() > 0) {
                             settled[0] = true;
                             scheduleHiddenCleanup();
+                            final JSONArray arr = liveTeams;
                             ioPool.execute(() -> {
-                                try {
-                                    JSONArray arr = new JSONArray(val);
-                                    JSObject res = runSlackSyncWithTeams(arr, cookieHeader);
-                                    if (res != null) {
-                                        call.resolve(res);
-                                        return;
-                                    }
-                                } catch (Exception ignored) {}
-                                JSObject out = new JSObject();
-                                out.put("ok", false);
-                                call.resolve(out);
+                                JSObject res = runSlackSyncWithTeams(arr, cookieHeader);
+                                if (res != null) {
+                                    call.resolve(res);
+                                } else {
+                                    JSObject out = new JSObject();
+                                    out.put("ok", false);
+                                    call.resolve(out);
+                                }
                             });
                             return;
                         }
-                        if (attempts[0] >= 12) {
+
+                        if (liveLinks != null && liveLinks.length() > 0) {
+                            if (!jumpedWorkspace[0]) {
+                                jumpedWorkspace[0] = true;
+                                List<String> urls = new ArrayList<>();
+                                for (int i = 0; i < liveLinks.length(); i++) {
+                                    String u = liveLinks.optString(i, "");
+                                    if (!u.isEmpty()) urls.add(u);
+                                }
+                                final String firstLink = urls.get(0);
+                                ioPool.execute(() -> {
+                                    List<JSONObject> resolved = resolveSlackSsbUrlsHttp(urls, cookieHeader);
+                                    if (!resolved.isEmpty() && !settled[0]) {
+                                        JSONArray arr = new JSONArray();
+                                        for (JSONObject o : resolved) arr.put(o);
+                                        JSObject res = runSlackSyncWithTeams(arr, cookieHeader);
+                                        if (res != null && !settled[0]) {
+                                            settled[0] = true;
+                                            mainHandler.post(WebSessionPlugin.this::scheduleHiddenCleanup);
+                                            call.resolve(res);
+                                            return;
+                                        }
+                                    }
+                                    // Navigate hidden WebView directly into first workspace so localConfig_v2 populates!
+                                    if (!settled[0]) {
+                                        mainHandler.post(() -> {
+                                            if (!settled[0]) wv.loadUrl(firstLink);
+                                        });
+                                    }
+                                });
+                            }
+                        }
+
+                        if (attempts[0] >= 15) {
                             settled[0] = true;
                             scheduleHiddenCleanup();
                             JSObject out = new JSObject();
@@ -2012,9 +2242,12 @@ public class WebSessionPlugin extends Plugin {
         wv.setWebViewClient(createSafeWebClient());
         wv.setWebChromeClient(new WebChromeClient());
         ViewGroup decor = (ViewGroup) activity.getWindow().getDecorView();
+        float dp = Math.max(1f, activity.getResources().getDisplayMetrics().density);
+        int wPx = Math.round(1280 * dp);
+        int hPx = Math.round(2200 * dp);
         wv.setAlpha(0f);
-        wv.setTranslationX(-4000f);
-        decor.addView(wv, new FrameLayout.LayoutParams(1280, 900));
+        wv.setTranslationX(-6000f);
+        decor.addView(wv, new FrameLayout.LayoutParams(wPx, hPx));
         hiddenOutlookWebView = wv;
         scheduleHiddenCleanup();
         return wv;

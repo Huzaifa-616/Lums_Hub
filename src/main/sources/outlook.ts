@@ -387,14 +387,28 @@ export class OutlookSource implements DataSource {
                   scroller.scrollTop = 0;
                 }
 
-                // Also harvest "Other" tab if Focused Inbox split is active in OWA
-                const focusedTab = document.querySelector('button[name="Focused"], [role="tab"][aria-label*="Focused" i]');
-                const otherTab = document.querySelector('button[name="Other"], [role="tab"][aria-label*="Other" i]');
-                if (focusedTab && otherTab && collected.size < 60) {
+                // Also harvest AND scroll "Other" tab if Focused Inbox split is active in OWA
+                const focusedTab = document.querySelector('button[name="Focused"], [role="tab"][aria-label*="Focused" i], button[aria-label*="Focused" i]');
+                const otherTab = document.querySelector('button[name="Other"], [role="tab"][aria-label*="Other" i], button[aria-label*="Other" i]');
+                if (focusedTab && otherTab && collected.size < 65) {
                   try {
                     otherTab.click();
-                    await new Promise(r => setTimeout(r, 550));
-                    harvest();
+                    await new Promise(r => setTimeout(r, 650));
+                    const otherRows = harvest();
+                    const otherScroller = findScroller(otherRows[0]);
+                    if (otherScroller) {
+                      for (let step = 0; step < 5 && collected.size < 65; step++) {
+                        const prevTop = otherScroller.scrollTop;
+                        const maxTop = otherScroller.scrollHeight - otherScroller.clientHeight;
+                        if (maxTop <= 10 || prevTop >= maxTop - 8) break;
+                        otherScroller.scrollTop = Math.min(maxTop, prevTop + Math.max(480, Math.floor(otherScroller.clientHeight * 0.85)));
+                        otherScroller.dispatchEvent(new Event('scroll', { bubbles: true }));
+                        await new Promise(r => setTimeout(r, 260));
+                        harvest();
+                        if (otherScroller.scrollTop === prevTop) break;
+                      }
+                      otherScroller.scrollTop = 0;
+                    }
                     focusedTab.click();
                     await new Promise(r => setTimeout(r, 200));
                   } catch {}
@@ -498,15 +512,32 @@ export class OutlookSource implements DataSource {
             rawLines.length > 2 && /^[A-Z0-9]{1,3}$/.test(rawLines[0]) ? rawLines.slice(1) : rawLines
           if (lines.length < 2) continue
 
-          const fromName = cleanSenderName(lines[0] ?? 'Outlook')
-          const subject = lines[1] ?? '(No subject)'
+          let fromName = cleanSenderName(lines[0] ?? 'Outlook')
+          let subject = lines[1] ?? '(No subject)'
 
-          // Check if lines[2] is a time indicator (e.g., "5:55 PM", "Sat 11:56 PM", "Fri 8:50 PM")
+          // Check if lines[1] itself is a timestamp (OWA compact/grouped row where sender or subject was collapsed)
           let receivedAt = new Date(Date.now() - idx * 60_000).toISOString()
           let previewStartIdx = 2
-          if (lines[2] && isOutlookTimeLine(lines[2])) {
+          if (isOutlookTimeLine(subject)) {
+            receivedAt = parseOutlookTimeLine(subject, idx)
+            const ariaParts = String(row.aria ?? '')
+              .replace(/^(?:unread|flagged|pinned|collapsed|expanded|has attachment)[,\s]+/gi, '')
+              .split(/\s{2,}|,\s+/)
+              .map((s) => s.trim())
+              .filter((s) => s.length > 1 && !isOutlookTimeLine(s))
+            if (ariaParts.length >= 2 && ariaParts[0].toLowerCase() !== lines[0].toLowerCase()) {
+              fromName = cleanSenderName(ariaParts[0])
+              subject = lines[0]
+            } else {
+              subject = lines[2] && !isOutlookTimeLine(lines[2]) ? lines[2] : lines[0]
+              if (subject === lines[2]) previewStartIdx = 3
+            }
+          } else if (lines[2] && isOutlookTimeLine(lines[2])) {
             receivedAt = parseOutlookTimeLine(lines[2], idx)
             previewStartIdx = 3
+          } else if (lines[3] && isOutlookTimeLine(lines[3])) {
+            receivedAt = parseOutlookTimeLine(lines[3], idx)
+            previewStartIdx = 4
           }
 
           const preview = lines.slice(previewStartIdx).join(' ').slice(0, 280)

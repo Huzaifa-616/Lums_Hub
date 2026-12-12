@@ -17,7 +17,7 @@ export function ConnectSheet({
   source: 'lms' | 'zambeel' | 'piazza' | 'slack'
   onClose: () => void
 }) {
-  const { loginLmsWithCredentials, loginZambeelWithCredentials, loginPiazzaWithCredentials, connect } = useHub()
+  const { state, loginLmsWithCredentials, loginZambeelWithCredentials, loginPiazzaWithCredentials, connect } = useHub()
   const [user, setUser] = useState('')
   const [pass, setPass] = useState('')
   const [slackCookie, setSlackCookie] = useState('')
@@ -28,6 +28,7 @@ export function ConnectSheet({
   const userRef = useRef<HTMLInputElement>(null)
   const isAndroid = isAndroidMobileRuntime()
   const isIos = isIosMobileRuntime()
+  const isOwner = state.sources.some((src) => src.connected && /\b30100471\b/.test(src.account ?? ''))
 
   useEffect(() => {
     const t = setTimeout(() => {
@@ -91,9 +92,11 @@ export function ConnectSheet({
     setErr(null)
     setBusy(true)
     try {
-      const ok = await loginSlackOnAndroid(mode)
-      if (ok) {
+      const res = await loginSlackOnAndroid(mode)
+      if (res.ok) {
         onClose()
+      } else if (!res.cancelled) {
+        setErr('Sign-in did not finish loading a workspace. After entering your 6-digit email code, tap Open on your course workspace inside the Slack sheet.')
       }
     } catch (ex) {
       setErr(ex instanceof Error ? ex.message : String(ex))
@@ -190,9 +193,9 @@ export function ConnectSheet({
             )}
 
             <div className="border-t border-line pt-3">
-              {!isIos && (
+              {!isIos && isOwner && (
                 <p className="mb-2 text-[11px] leading-relaxed text-muted">
-                  <strong className="font-semibold text-fg">Zero-login tip:</strong> Already signed into Slack on your laptop? Plug in USB and click <strong className="font-semibold text-fg">Sync My Account</strong> in Laptop Settings to transfer Slack automatically.
+                  <strong className="font-semibold text-fg">Owner USB tip:</strong> Already signed into Slack on your laptop? Plug in USB and click <strong className="font-semibold text-fg">Sync My Account</strong> in Laptop Settings to transfer Slack automatically.
                 </p>
               )}
 

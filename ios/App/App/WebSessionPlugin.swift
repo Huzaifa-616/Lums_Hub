@@ -138,9 +138,27 @@ private final class AuthWebViewController: UIViewController, UIAdaptivePresentat
 
 // MARK: - Safe Navigation Delegate
 
-private final class SafeWebNavDelegate: NSObject, WKNavigationDelegate {
+private final class SafeWebNavDelegate: NSObject, WKNavigationDelegate, WKUIDelegate {
     var onFinishNavigation: ((WKWebView, String) -> Void)?
     var customPolicyHandler: ((WKWebView, URL) -> WKNavigationActionPolicy?)?
+
+    // Keep target="_blank" and window.open() workspace launches strictly inside THIS WKWebView (never bounce out to Safari!)
+    func webView(
+        _ webView: WKWebView,
+        createWebViewWith configuration: WKWebViewConfiguration,
+        for navigationAction: WKNavigationAction,
+        windowFeatures: WKWindowFeatures
+    ) -> WKWebView? {
+        if navigationAction.targetFrame == nil || !(navigationAction.targetFrame?.isMainFrame ?? true) {
+            if let url = navigationAction.request.url {
+                let scheme = (url.scheme ?? "").lowercased()
+                if scheme == "http" || scheme == "https" {
+                    webView.load(navigationAction.request)
+                }
+            }
+        }
+        return nil
+    }
 
     func webView(
         _ webView: WKWebView,
@@ -229,7 +247,7 @@ public class WebSessionPlugin: CAPPlugin, CAPBridgedPlugin {
       try {
         var u = window.location.href || '';
         if (/login\\.microsoftonline\\.com|login\\.live\\.com/i.test(u)) return JSON.stringify({ ready: false, loginPage: true });
-        var accountName = null; var emailAddr = null;
+        var accountName = null; var emailAddr = null; var graphToken = null;
         var tm = (document.title || '').match(/^Mail\\s*-\\s*(.+?)\\s*-\\s*Outlook/i);
         var titleName = tm ? tm[1].trim() : null;
         var stores = [window.localStorage, window.sessionStorage];
@@ -243,6 +261,12 @@ public class WebSessionPlugin: CAPPlugin, CAPBridgedPlugin {
               if (v && v[0] === '{') {
                 try {
                   var obj = JSON.parse(v);
+                  if (obj && obj.credentialType === 'AccessToken' && obj.secret) {
+                    var tgt = String(obj.target || '').toLowerCase();
+                    if (tgt.indexOf('graph.microsoft.com') >= 0 && (tgt.indexOf('mail') >= 0 || tgt.indexOf('calendars') >= 0)) {
+                      graphToken = obj.secret;
+                    }
+                  }
                   if (obj && obj.username && obj.username.indexOf('@') >= 0) {
                     emailAddr = obj.username;
                     accountName = obj.name ? (obj.name + ' (' + obj.username + ')') : obj.username;
@@ -253,6 +277,23 @@ public class WebSessionPlugin: CAPPlugin, CAPBridgedPlugin {
           } catch(e) {}
         }
         if (!accountName) accountName = (titleName && emailAddr) ? (titleName + ' (' + emailAddr + ')') : (titleName || emailAddr);
+        if (graphToken && !window.__lumsGraphTried) {
+          if (!window.__lumsGraphPending) {
+            window.__lumsGraphPending = true;
+            fetch('https://graph.microsoft.com/v1.0/me/messages?$top=60&$select=id,subject,bodyPreview,body,from,receivedDateTime,webLink,importance,isRead', {
+              headers: { Authorization: 'Bearer ' + graphToken }
+            }).then(function(r){ return r.ok ? r.json() : null; }).then(function(j){
+              if (j && Array.isArray(j.value) && j.value.length > 0) window.__lumsGraphResult = j.value;
+              window.__lumsGraphTried = true; window.__lumsGraphPending = false;
+            }).catch(function(){ window.__lumsGraphTried = true; window.__lumsGraphPending = false; });
+          }
+          if (window.__lumsGraphPending) return JSON.stringify({ ready: false, collecting: true });
+        }
+        if (window.__lumsGraphResult && window.__lumsGraphResult.length > 0) {
+          var gMsgs = window.__lumsGraphResult;
+          window.__lumsGraphResult = null; window.__lumsGraphTried = false;
+          return JSON.stringify({ ready: true, mode: 'graph', accountName: accountName || 'Outlook', messages: gMsgs });
+        }
         var sels = ['[data-convid]', '[role="listbox"] [role="option"]', '[role="grid"] [role="row"][aria-label]', 'div[draggable="true"][aria-label]'];
         var rows = [];
         for (var si = 0; si < sels.length; si++) {
@@ -260,9 +301,14 @@ public class WebSessionPlugin: CAPPlugin, CAPBridgedPlugin {
           if (found.length > 0) { rows = found; break; }
         }
         if (rows.length === 0) return JSON.stringify({ ready: false });
+        window.__lumsHydrateTicks = (window.__lumsHydrateTicks || 0) + 1;
+        if (rows.length <= 4 && window.__lumsHydrateTicks < 3) {
+          return JSON.stringify({ ready: false, collecting: true });
+        }
         window.__lumsMailSeen = window.__lumsMailSeen || {};
         window.__lumsMailList = window.__lumsMailList || [];
         window.__lumsScrollStep = window.__lumsScrollStep || 0;
+        window.__lumsTabPhase = window.__lumsTabPhase || 'focused';
         for (var ri = 0; ri < rows.length; ri++) {
           var el = rows[ri];
           var txt = (el.innerText || '').trim();
@@ -275,20 +321,48 @@ public class WebSessionPlugin: CAPPlugin, CAPBridgedPlugin {
             window.__lumsMailList.push({ id: cid || ('dom-' + window.__lumsMailList.length), aria: aria, text: txt });
           }
         }
-        var sc = rows[0].parentElement;
-        while (sc && sc !== document.body && sc.scrollHeight <= sc.clientHeight + 20) { sc = sc.parentElement; }
-        if (sc && sc !== document.body && window.__lumsScrollStep < 6 && window.__lumsMailList.length < 55) {
+        function findScroller(startEl) {
+          var cur = startEl ? startEl.parentElement : null;
+          while (cur && cur !== document.body && cur !== document.documentElement) {
+            var st = window.getComputedStyle(cur);
+            if ((st.overflowY === 'auto' || st.overflowY === 'scroll') && cur.scrollHeight > cur.clientHeight + 20) return cur;
+            cur = cur.parentElement;
+          }
+          cur = startEl ? startEl.parentElement : null;
+          while (cur && cur !== document.body && cur !== document.documentElement) {
+            if (cur.scrollHeight > cur.clientHeight + 40 && cur.clientHeight > 80) return cur;
+            cur = cur.parentElement;
+          }
+          return null;
+        }
+        var sc = findScroller(rows[0]);
+        var maxSteps = window.__lumsTabPhase === 'other' ? 6 : 10;
+        if (sc && window.__lumsScrollStep < maxSteps && window.__lumsMailList.length < 65) {
           var maxTop = sc.scrollHeight - sc.clientHeight;
           if (maxTop > 10 && sc.scrollTop < maxTop - 8) {
+            var prevTop = sc.scrollTop;
             window.__lumsScrollStep++;
-            sc.scrollTop = Math.min(maxTop, sc.scrollTop + Math.max(480, Math.floor(sc.clientHeight * 0.85)));
+            sc.scrollTop = Math.min(maxTop, prevTop + Math.max(480, Math.floor(sc.clientHeight * 0.85)));
             sc.dispatchEvent(new Event('scroll', { bubbles: true }));
-            return JSON.stringify({ ready: false, collecting: true, count: window.__lumsMailList.length });
+            if (sc.scrollTop !== prevTop) {
+              return JSON.stringify({ ready: false, collecting: true, count: window.__lumsMailList.length });
+            }
           }
         }
-        if (sc && sc !== document.body) sc.scrollTop = 0;
-        var outList = window.__lumsMailList.slice(0, 60);
-        window.__lumsMailSeen = {}; window.__lumsMailList = []; window.__lumsScrollStep = 0;
+        if (sc) sc.scrollTop = 0;
+        var focusedTab = document.querySelector('button[name="Focused"], [role="tab"][aria-label*="Focused" i], button[aria-label*="Focused" i]');
+        var otherTab = document.querySelector('button[name="Other"], [role="tab"][aria-label*="Other" i], button[aria-label*="Other" i]');
+        if (window.__lumsTabPhase === 'focused' && otherTab && window.__lumsMailList.length < 65) {
+          window.__lumsTabPhase = 'other';
+          window.__lumsScrollStep = 0;
+          otherTab.click();
+          return JSON.stringify({ ready: false, collecting: true, count: window.__lumsMailList.length });
+        }
+        if (window.__lumsTabPhase === 'other' && focusedTab) {
+          try { focusedTab.click(); } catch(e) {}
+        }
+        var outList = window.__lumsMailList.slice(0, 65);
+        window.__lumsMailSeen = {}; window.__lumsMailList = []; window.__lumsScrollStep = 0; window.__lumsTabPhase = 'focused'; window.__lumsHydrateTicks = 0; window.__lumsGraphTried = false;
         return JSON.stringify({ ready: true, mode: 'dom', accountName: accountName || 'Outlook', domMessages: outList });
       } catch(e) { return JSON.stringify({ ready: false }); }
     })()
@@ -488,7 +562,7 @@ public class WebSessionPlugin: CAPPlugin, CAPBridgedPlugin {
     }
 
     private func attachOffscreen(_ wv: WKWebView) {
-        wv.frame = CGRect(x: -4000, y: 0, width: 1280, height: 900)
+        wv.frame = CGRect(x: -6000, y: 0, width: 1280, height: 2400)
         wv.alpha = 0.01
         wv.isUserInteractionEnabled = false
         activeHostView()?.addSubview(wv)
@@ -616,13 +690,42 @@ public class WebSessionPlugin: CAPPlugin, CAPBridgedPlugin {
         var dVal: String?
         for c in cookies where c.domain.lowercased().contains("slack.com") {
             map[c.name] = c.value
-            if c.name == "d", c.value.contains("xoxd-") {
-                dVal = c.value
+            if c.name == "d" {
+                let decoded = c.value.removingPercentEncoding ?? c.value
+                if c.value.contains("xoxd-") || decoded.contains("xoxd-") {
+                    dVal = c.value
+                }
             }
         }
         let hdr = map.map { "\($0.key)=\($0.value)" }.joined(separator: "; ")
         return (dVal, hdr)
     }
+
+    private static let slackExtractTeamsJs = """
+    (function() {
+      try {
+        var teams = [];
+        var raw = localStorage.getItem('localConfig_v2') || localStorage.getItem('localConfig_v3');
+        if (raw) {
+          try {
+            var cfg = JSON.parse(raw);
+            var tobj = (cfg && cfg.teams) ? cfg.teams : {};
+            Object.keys(tobj).forEach(function(k) {
+              var t = tobj[k];
+              if (t && t.token && String(t.token).indexOf('xox') === 0) {
+                teams.push({ id: t.id || k, name: t.name || t.team_name || 'Slack', token: t.token, userId: t.user_id || '' });
+              }
+            });
+          } catch(e) {}
+        }
+        if (teams.length === 0 && window.boot_data && window.boot_data.api_token && String(window.boot_data.api_token).indexOf('xox') === 0) {
+          teams.push({ id: window.boot_data.team_id || 'T0', name: (window.boot_data.team_name || document.title || 'Slack').replace(/\\s*-\\s*Slack$/i, ''), token: window.boot_data.api_token, userId: window.boot_data.user_id || '' });
+        }
+        var ssbLinks = Array.prototype.slice.call(document.querySelectorAll('a[href]')).map(function(a){ return a.href; }).filter(function(h){ return /\\.slack\\.com\\/(ssb\\/redirect|messages|client)/i.test(h); });
+        return JSON.stringify({ teams: teams, ssbLinks: ssbLinks.slice(0, 10) });
+      } catch(e) { return JSON.stringify({ teams: [], ssbLinks: [] }); }
+    })()
+    """
 
     private func piazzaCookieSummary(from cookies: [HTTPCookie]) -> (sessionId: String?, header: String) {
         var map: [String: String] = [:]
@@ -1299,7 +1402,7 @@ public class WebSessionPlugin: CAPPlugin, CAPBridgedPlugin {
                         }
                     }
 
-                    if attempts >= 22 {
+                    if attempts >= 36 {
                         self.fetchAllCookies { cookies in
                             guard guardOnce.trySettle() else { return }
                             call.resolve([
@@ -1309,7 +1412,7 @@ public class WebSessionPlugin: CAPPlugin, CAPBridgedPlugin {
                             ])
                         }
                     } else {
-                        DispatchQueue.main.asyncAfter(deadline: .now() + (collecting ? 0.38 : 1.2)) {
+                        DispatchQueue.main.asyncAfter(deadline: .now() + (collecting ? 0.42 : 1.2)) {
                             poll()
                         }
                     }
@@ -1479,16 +1582,61 @@ public class WebSessionPlugin: CAPPlugin, CAPBridgedPlugin {
                     wv.customUserAgent = Self.desktopUA
                     let navDel = SafeWebNavDelegate()
                     wv.navigationDelegate = navDel
+                    wv.uiDelegate = navDel
                     var authSheet: AuthWebViewController?
+                    var postCookieTicks = 0
+                    var navigatedToApp = false
 
                     let checkSlackAuthed = { [weak self] in
                         guard let self = self, !guardOnce.isSettled else { return }
                         self.fetchAllCookies { cookies in
-                            if self.slackCookieSummary(from: cookies).dCookie != nil, guardOnce.trySettle() {
-                                authSheet?.dismissProgrammatically {
-                                    _ = navDel
-                                    self.detachWebView(wv)
-                                    self.syncSlack(call)
+                            guard !guardOnce.isSettled else { return }
+                            let summary = self.slackCookieSummary(from: cookies)
+                            let hasD = summary.dCookie != nil
+                            self.evalString(wv, Self.slackExtractTeamsJs) { raw in
+                                guard !guardOnce.isSettled else { return }
+                                var liveTeams: [[String: Any]] = []
+                                var liveLinks: [String] = []
+                                if let raw = raw,
+                                   let d = raw.data(using: .utf8),
+                                   let parsed = (try? JSONSerialization.jsonObject(with: d)) as? [String: Any] {
+                                    liveTeams = (parsed["teams"] as? [[String: Any]]) ?? []
+                                    liveLinks = (parsed["ssbLinks"] as? [String]) ?? []
+                                }
+                                let curUrl = wv.url?.absoluteString ?? ""
+                                if hasD && liveTeams.isEmpty && liveLinks.isEmpty {
+                                    postCookieTicks += 1
+                                    if !navigatedToApp && postCookieTicks >= 3 && (curUrl.contains("/signin") || curUrl.contains("checkcookie")) {
+                                        navigatedToApp = true
+                                        if let appU = URL(string: Self.slackAppUrl) {
+                                            wv.load(URLRequest(url: appU))
+                                        }
+                                        return
+                                    }
+                                    if postCookieTicks < 8 {
+                                        return
+                                    }
+                                }
+                                if !liveTeams.isEmpty || (hasD && (!liveLinks.isEmpty || postCookieTicks >= 8)), guardOnce.trySettle() {
+                                    let dVal = summary.dCookie ?? ""
+                                    let hdr = summary.header
+                                    authSheet?.dismissProgrammatically {
+                                        _ = navDel
+                                        self.detachWebView(wv)
+                                        if !liveTeams.isEmpty {
+                                            self.ioQueue.async {
+                                                let session = self.makeSlackHttpSession()
+                                                defer { session.finishTasksAndInvalidate() }
+                                                if let res = self.runSlackSyncWithTeams(liveTeams, dCookie: dVal, cookieHeader: hdr, session: session) {
+                                                    call.resolve(res)
+                                                } else {
+                                                    self.syncSlack(call)
+                                                }
+                                            }
+                                        } else {
+                                            self.syncSlack(call)
+                                        }
+                                    }
                                 }
                             }
                         }
@@ -1517,6 +1665,8 @@ public class WebSessionPlugin: CAPPlugin, CAPBridgedPlugin {
                         let helperJs = """
                         (function() {
                           try {
+                            window.open = function(u) { if (u && typeof u === 'string' && /^https?:/i.test(u)) { window.location.href = u; } return window; };
+                            Array.prototype.slice.call(document.querySelectorAll('a[target="_blank"]')).forEach(function(a){ a.removeAttribute('target'); });
                             var st = document.getElementById('__lums_slack_css');
                             if (!st) {
                               st = document.createElement('style');
@@ -1961,41 +2111,26 @@ public class WebSessionPlugin: CAPPlugin, CAPBridgedPlugin {
             }
 
             var attempts = 0
+            var jumpedWorkspace = false
             func poll() {
                 guard !guardOnce.isSettled else { return }
                 attempts += 1
-                let bootJs = """
-                (function() {
-                  var raw = localStorage.getItem('localConfig_v2') || localStorage.getItem('localConfig_v3');
-                  var teams = [];
-                  if (raw) {
-                    try {
-                      var cfg = JSON.parse(raw);
-                      var tobj = (cfg && cfg.teams) ? cfg.teams : {};
-                      Object.keys(tobj).forEach(function(k) {
-                        var t = tobj[k];
-                        if (t && t.token && String(t.token).indexOf('xox') === 0) {
-                          teams.push({ id: t.id || k, name: t.name || t.team_name || 'Slack', token: t.token, userId: t.user_id || '' });
-                        }
-                      });
-                    } catch(e) {}
-                  }
-                  if (teams.length === 0 && window.boot_data && window.boot_data.api_token) {
-                    teams.push({ id: window.boot_data.team_id || 'T0', name: document.title || 'Slack', token: window.boot_data.api_token, userId: window.boot_data.user_id || '' });
-                  }
-                  return teams.length > 0 ? JSON.stringify(teams) : 'WAIT';
-                })()
-                """
-                self.evalString(wv, bootJs) { val in
+                self.evalString(wv, Self.slackExtractTeamsJs) { val in
                     guard !guardOnce.isSettled else { return }
-                    if let val = val, val.hasPrefix("["), guardOnce.trySettle() {
+                    var liveTeams: [[String: Any]] = []
+                    var liveLinks: [String] = []
+                    if let val = val,
+                       let data = val.data(using: .utf8),
+                       let parsed = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any] {
+                        liveTeams = (parsed["teams"] as? [[String: Any]]) ?? []
+                        liveLinks = (parsed["ssbLinks"] as? [String]) ?? []
+                    }
+                    if !liveTeams.isEmpty, guardOnce.trySettle() {
                         self.scheduleHiddenCleanup()
                         self.ioQueue.async {
                             let session = self.makeSlackHttpSession()
                             defer { session.finishTasksAndInvalidate() }
-                            if let data = val.data(using: .utf8),
-                               let arr = (try? JSONSerialization.jsonObject(with: data)) as? [[String: Any]],
-                               let res = self.runSlackSyncWithTeams(arr, dCookie: dCookie, cookieHeader: cookieHeader, session: session) {
+                            if let res = self.runSlackSyncWithTeams(liveTeams, dCookie: dCookie, cookieHeader: cookieHeader, session: session) {
                                 call.resolve(res)
                             } else {
                                 call.resolve(["ok": false])
@@ -2003,7 +2138,13 @@ public class WebSessionPlugin: CAPPlugin, CAPBridgedPlugin {
                         }
                         return
                     }
-                    if attempts >= 12 {
+                    if !liveLinks.isEmpty && !jumpedWorkspace {
+                        jumpedWorkspace = true
+                        if let firstU = URL(string: liveLinks[0]) {
+                            wv.load(URLRequest(url: firstU))
+                        }
+                    }
+                    if attempts >= 15 {
                         if guardOnce.trySettle() {
                             self.scheduleHiddenCleanup()
                             call.resolve(["ok": false])

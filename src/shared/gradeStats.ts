@@ -171,13 +171,47 @@ export function parseGradebookStatsAjax(
 function normTokens(s: string): string {
   return s
     .toLowerCase()
+    .replace(/\([^)]*\)/g, ' ')
     .replace(/[-_()/.,:]/g, ' ')
+    .replace(/\bsuprise\b/g, 'surprise')
     .replace(/\bmid\s+term\b/g, 'midterm')
     .replace(/\bhw\b/g, 'homework')
     .replace(/\ba(\d+)\b/g, 'assignment $1')
     .replace(/\bq(\d+)\b/g, 'quiz $1')
+    .replace(/([a-z])(\d)/g, '$1 $2')
     .replace(/\s+/g, ' ')
     .trim()
+}
+
+/**
+ * Natural progression offset (in ms, 0 .. ~36 hours) so bulk/undated grades in a course
+ * order chronologically (`Lab 12` > `Lab 11` > `Lab 1`, `Quiz 6` > `Quiz 1`, `Midterm 2` > `Midterm 1`).
+ */
+export function assessmentSeqOffsetMs(title: string): number {
+  const rawLower = title.toLowerCase()
+  const weekMatch = rawLower.match(/\bweek\s*(\d{1,2})(?:\s*[/&-]\s*(\d{1,2}))?\b/)
+  const explicitWeek = weekMatch ? parseInt(weekMatch[2] || weekMatch[1], 10) : null
+
+  const t = normTokens(title)
+  if (/\battend[ae]nce\b/.test(t)) return 0
+
+  const numMatch =
+    t.match(/\b(?:surprise quiz|midterm|exam|quiz|assignment|homework|pset|lab|project|part)\s+(\d{1,2})\b/) ??
+    t.match(/\b(\d{1,2})\b/)
+  const seq = numMatch ? Math.min(20, parseInt(numMatch[1], 10)) : null
+
+  let approxWeek = explicitWeek ?? 6
+  if (explicitWeek === null) {
+    if (/\bfinal\b/.test(t)) approxWeek = 15
+    else if (/\b(midterm|exam)\b/.test(t)) approxWeek = seq === 2 ? 11.5 : seq && seq >= 3 ? 13.5 : 7.5
+    else if (/\bproject\b/.test(t)) approxWeek = seq ? 9 + seq * 1.5 : 12.5
+    else if (/\blab\b/.test(t)) approxWeek = seq ?? 6
+    else if (/\bsurprise quiz\b/.test(t)) approxWeek = seq ? seq * 1.65 : 8
+    else if (/\bquiz\b/.test(t)) approxWeek = seq ? seq * 2.0 : 8
+    else if (/\b(assignment|homework|pset|problem set)\b/.test(t)) approxWeek = seq ? seq * 2.3 : 8
+  }
+
+  return Math.round(Math.max(1, Math.min(16, approxWeek)) * 3600_000)
 }
 
 /**
@@ -233,6 +267,30 @@ export function enrichGradesWithStats(
   userOverrides?: Record<string, GradeStatOverride>
 ): Grade[] {
   const discovered: ExtractedStat[] = []
+  const releaseHints: { courseId: string; targetHint: string; postedMs: number }[] = []
+  const nowMs = Date.now()
+
+  const scanReleaseDate = (courseId: string | undefined, subject: string, body: string, postedAt?: string) => {
+    if (!courseId || !postedAt) return
+    const postedMs = Date.parse(postedAt)
+    if (!Number.isFinite(postedMs) || postedMs <= 0 || postedMs > nowMs + 5 * 60_000) return
+    const head = `${subject}\n${body.slice(0, 500)}`
+    if (
+      !/\b((?:grades?|marks?|scores?|results?)\s+(?:for\s+[\w\s]+\s+)?(?:are|have\s+been|is)?\s*(?:now\s+)?(?:out|posted|uploaded|released|published|available)|(?:posted|uploaded|released|published)\s+(?:the\s+)?(?:grades?|marks?|scores?))\b/i.test(
+        head
+      )
+    ) {
+      return
+    }
+    const re = /\b((?:surprise\s+quiz|suprise\s+quiz|mid\s*-?term|final|exam|quiz|assignment|pset|problem\s+set|homework|hw|lab|project)\s*\d*)\b/gi
+    let m: RegExpExecArray | null
+    while ((m = re.exec(head)) !== null) {
+      const hint = normTokens(m[1])
+      if (hint.length >= 3) {
+        releaseHints.push({ courseId, targetHint: hint, postedMs })
+      }
+    }
+  }
 
   const scanText = (courseId: string | undefined, subject: string, body: string) => {
     const full = `${subject}\n${body}`
@@ -271,11 +329,52 @@ export function enrichGradesWithStats(
     }
   }
 
-  for (const a of sources.announcements) scanText(a.courseId, a.title, a.body)
-  for (const p of sources.piazza) scanText(p.courseId, p.subject, `${p.snippet}\n${p.body ?? ''}`)
-  for (const s of sources.slack) scanText(s.courseId, '', s.text)
+  for (const a of sources.announcements) {
+    scanText(a.courseId, a.title, a.body)
+    scanReleaseDate(a.courseId, a.title, a.body, a.postedAt)
+  }
+  for (const p of sources.piazza) {
+    const body = `${p.snippet}\n${p.body ?? ''}`
+    scanText(p.courseId, p.subject, body)
+    if (p.instructor) scanReleaseDate(p.courseId, p.subject, body, p.postedAt)
+  }
+  for (const s of sources.slack) {
+    scanText(s.courseId, '', s.text)
+  }
   for (const e of sources.emails) {
-    if (e.courseId) scanText(e.courseId, e.subject, `${e.preview}\n${e.body ?? ''}`)
+    if (e.courseId) {
+      const body = `${e.preview}\n${e.body ?? ''}`
+      scanText(e.courseId, e.subject, body)
+    }
+  }
+
+  // Detect bulk-stamped clusters (e.g. Zambeel course rows sharing one upload date, or initial undated LMS gradebook sync)
+  const bucketCounts = new Map<string, number>()
+  for (const g of grades) {
+    if (g.letterGrade) continue
+    const ms = Date.parse(g.releasedAt)
+    if (!Number.isFinite(ms)) continue
+    const bKey =
+      g.source === 'zambeel'
+        ? `zam|${g.courseId}|${g.releasedAt.slice(0, 10)}`
+        : `lms|${g.courseId}|${Math.floor(ms / 15_000)}`
+    bucketCounts.set(bKey, (bucketCounts.get(bKey) ?? 0) + 1)
+  }
+
+  const findCommReleaseMs = (g: Grade): number | null => {
+    const gNorm = normTokens(g.title)
+    if (!gNorm) return null
+    const gNum = gNorm.match(/\b(\d{1,2})\b/)?.[1]
+    let best: number | null = null
+    for (const h of releaseHints) {
+      if (h.courseId !== g.courseId) continue
+      const hNum = h.targetHint.match(/\b(\d{1,2})\b/)?.[1]
+      if ((gNum || hNum) && gNum !== hNum) continue
+      if (gNorm === h.targetHint || gNorm.startsWith(h.targetHint + ' ') || h.targetHint.startsWith(gNorm + ' ') || gNorm.includes(h.targetHint)) {
+        if (best === null || h.postedMs < best) best = h.postedMs
+      }
+    }
+    return best
   }
 
   return grades.map((g) => {
@@ -321,9 +420,46 @@ export function enrichGradesWithStats(
       if (ov.median !== undefined) median = ov.median
     }
 
-    if (mean === g.classAverage && sd === g.stdDev && median === g.median && fromChart === g.statsFromChart) return g
+    // 3) Repair bulk-stamped timestamps & upgrade due-date timestamps when an actual grade-release announcement/post exists
+    let releasedAt = g.releasedAt
+    if (!g.letterGrade) {
+      const curMs = Date.parse(g.releasedAt)
+      const bKey =
+        Number.isFinite(curMs)
+          ? g.source === 'zambeel'
+            ? `zam|${g.courseId}|${g.releasedAt.slice(0, 10)}`
+            : `lms|${g.courseId}|${Math.floor(curMs / 15_000)}`
+          : ''
+      const bCount = bKey ? (bucketCounts.get(bKey) ?? 0) : 0
+      const isBulkCluster = (g.source === 'zambeel' && bCount >= 2) || (g.source === 'lms' && bCount >= 4)
+      const commMs = g.source === 'lms' ? findCommReleaseMs(g) : null
+
+      if (isBulkCluster) {
+        if (commMs !== null) {
+          releasedAt = new Date(commMs).toISOString()
+        } else {
+          const baseBackDays = g.source === 'zambeel' ? 30 : 12
+          const rebasedMs = Math.min(nowMs - 60_000, nowMs - baseBackDays * 86400_000 + assessmentSeqOffsetMs(g.title))
+          releasedAt = new Date(rebasedMs).toISOString()
+        }
+      } else if (commMs !== null && (!Number.isFinite(curMs) || commMs > curMs)) {
+        // Gradebook rows often only store the quiz/assignment due date; the grade-release announcement is when marks actually came out!
+        releasedAt = new Date(commMs).toISOString()
+      }
+    }
+
+    if (
+      mean === g.classAverage &&
+      sd === g.stdDev &&
+      median === g.median &&
+      fromChart === g.statsFromChart &&
+      releasedAt === g.releasedAt
+    ) {
+      return g
+    }
     return {
       ...g,
+      releasedAt,
       classAverage: mean,
       stdDev: sd,
       median,

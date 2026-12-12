@@ -358,6 +358,12 @@ app.whenReady().then(async () => {
   }
 
   ipcMain.handle('hub:syncToUsbPhone', async (_e, cleanOnly = false) => {
+    const isOwnerAccount = Object.values(store.state.meta ?? {}).some(
+      (m) => m?.connected && /\b30100471\b/.test(String(m.account ?? ''))
+    )
+    if (!isOwnerAccount) {
+      return { ok: false, message: 'Wired USB installation is restricted to the developer account.' }
+    }
     const execFileAsync = promisify(execFile)
     const adbCandidates =
       process.platform === 'win32'

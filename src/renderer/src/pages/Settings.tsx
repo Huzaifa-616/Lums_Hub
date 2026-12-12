@@ -81,7 +81,10 @@ export function SettingsPage() {
   const [usbStatus, setUsbStatus] = useState<{ ok: boolean; message: string } | null>(null)
   const isAndroid = isAndroidMobileRuntime()
   const isIos = isIosMobileRuntime()
+  const isMobile = isAndroid || isIos
   const isMacDesktop = typeof window !== 'undefined' && window.hubPlatform === 'darwin'
+  const isOwnerDesktop =
+    !isMobile && state.sources.some((src) => src.connected && /\b30100471\b/.test(src.account ?? ''))
 
   const toggleReminder = (h: number) => {
     const set = new Set(s.notifyHoursBefore)
@@ -95,7 +98,7 @@ export function SettingsPage() {
       setConnectSheet(id)
       return
     }
-    if (id === 'slack' && isAndroid) {
+    if (id === 'slack' && isMobile) {
       setConnectSheet('slack')
       return
     }
@@ -191,8 +194,8 @@ export function SettingsPage() {
           })}
         </Section>
 
-        {!isAndroid && (
-          <Section title="Android Phone (Wired USB)" icon={<Smartphone size={14} />}>
+        {isOwnerDesktop && (
+          <Section title="Android Phone (Wired USB · Owner Only)" icon={<Smartphone size={14} />}>
             <div className="px-4 py-4 sm:px-5">
               <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
                 <div className="min-w-0">

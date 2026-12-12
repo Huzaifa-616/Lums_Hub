@@ -562,6 +562,8 @@ export function parseZambeelBundle(rawText: string, knownCourses: Course[] = [])
     const catLabel = opts?.category && !cleanTitle.toLowerCase().includes(opts.category.toLowerCase().slice(0, 4))
       ? `${cleanTitle} (${opts.category})`
       : cleanTitle
+    // Skip ungraded 0.00 PeopleSoft placeholders for upcoming Finals, Attendance, or Reflections
+    if (score === 0 && /\b(final|fnlexam|attnd|attendance|reflections)\b/i.test(catLabel)) return
     const existingIdx = grades.findIndex((g) => g.id === gid)
     const entry: Grade = {
       id: gid,
@@ -1336,6 +1338,22 @@ export function parseZambeelBundle(rawText: string, knownCourses: Course[] = [])
           totalCredits: totalCredits > 0 ? totalCredits : undefined
         }
       : undefined
+
+  // Clear bulk PeopleSoft table upload dates (when >= 2 assessments in a course share the exact same date)
+  // so old midterms/quizzes uploaded together in Zambeel never masquerade as newly released grades
+  const zamDateCounts = new Map<string, number>()
+  for (const g of grades) {
+    if (!g.releasedAt) continue
+    const key = `${g.courseId}|${g.releasedAt.slice(0, 10)}`
+    zamDateCounts.set(key, (zamDateCounts.get(key) ?? 0) + 1)
+  }
+  for (const g of grades) {
+    if (!g.releasedAt) continue
+    const key = `${g.courseId}|${g.releasedAt.slice(0, 10)}`
+    if ((zamDateCounts.get(key) ?? 0) >= 2) {
+      g.releasedAt = ''
+    }
+  }
 
   return { courses, sessions, grades, items, events, summary }
 }

@@ -20,7 +20,11 @@ import {
   toIso
 } from './common'
 import { parseResilientGradebookHtml } from '../../shared/resilientParsers'
-import { parseGradebookStatsAjax, type ParsedGradebookChartStats } from '../../shared/gradeStats'
+import {
+  assessmentSeqOffsetMs,
+  parseGradebookStatsAjax,
+  type ParsedGradebookChartStats
+} from '../../shared/gradeStats'
 import { formatRichContent } from '../../shared/proseDeadlines'
 
 /**
@@ -455,13 +459,17 @@ export class LmsSource implements DataSource {
         const max = Number(a.gradeScaleMaxPoints ?? a.maxGradePoint ?? a.maxPoints)
         if (isGraded) {
           const score = Number(String(grade).replace(/[^\d.]/g, ''))
+          const returnedIso =
+            toIso(mine?.dateReturned ?? mine?.dateReturnedEpochSeconds ?? mine?.timeLastModified ?? a.timeLastModified) ??
+            (Date.parse(due) <= Date.now() ? due : undefined)
+          const gTitle = (a.title ?? 'Assignment').trim()
           out.grades.push({
             id: `lms-ga-${rawId}`,
             courseId: courseId ?? '',
-            title: (a.title ?? 'Assignment').trim(),
+            title: gTitle,
             score: isNaN(score) ? null : score,
             max: max > 0 ? max : 100,
-            releasedAt: firstSeen(prev, `lms-ga-${rawId}`),
+            releasedAt: firstSeen(prev, `lms-ga-${rawId}`, returnedIso, courseId, gTitle),
             source: 'lms',
             url: toolUrl(siteId, 'sakai.assignment.grades')
           })
@@ -724,7 +732,7 @@ export class LmsSource implements DataSource {
                     score: Math.round(sumScore * 100) / 100,
                     max: Math.round(sumMax * 100) / 100,
                     weight: cat.weightPct,
-                    releasedAt: firstSeen(prev, id),
+                    releasedAt: firstSeen(prev, id, undefined, course.id, title),
                     source: 'lms',
                     url: gbUrl
                   }
@@ -763,7 +771,13 @@ export class LmsSource implements DataSource {
                   classAverage: row.mean,
                   stdDev: row.sd,
                   median: row.median,
-                  releasedAt: firstSeen(prev, id, row.dueMs > 0 && row.dueMs < Date.now() ? toIso(row.dueMs) : undefined),
+                  releasedAt: firstSeen(
+                    prev,
+                    id,
+                    row.dueMs > 0 && row.dueMs < Date.now() ? toIso(row.dueMs) : undefined,
+                    course.id,
+                    row.title
+                  ),
                   source: 'lms',
                   url: gbUrl
                 }
@@ -824,7 +838,7 @@ export class LmsSource implements DataSource {
               score: isNaN(score) ? null : score,
               max: max > 0 ? max : 100,
               weight: Number(it.weight) > 0 ? Number(it.weight) * (Number(it.weight) <= 1 ? 100 : 1) : undefined,
-              releasedAt: firstSeen(prev, id),
+              releasedAt: firstSeen(prev, id, toIso(it.dueDate), course.id, title),
               source: 'lms',
               url: siteUrl(siteId)
             }
@@ -1062,9 +1076,17 @@ export class LmsSource implements DataSource {
   }
 }
 
-/** Remember when we first saw a grade, so "new grade" stays accurate. */
-function firstSeen(prev: SourceData, id: string, fallbackIso?: string): string {
-  return prev.grades.find((g) => g.id === id)?.releasedAt ?? fallbackIso ?? new Date().toISOString()
+/** Remember when we first saw a grade; on initial undated course sync, baseline by natural assessment sequence instead of stamping all rows with `now()`. */
+function firstSeen(prev: SourceData, id: string, fallbackIso?: string, courseId?: string, title?: string): string {
+  const existing = prev.grades.find((g) => g.id === id)
+  if (existing?.releasedAt) return existing.releasedAt
+  if (fallbackIso) return fallbackIso
+  const courseHadPriorGrades = courseId ? prev.grades.some((g) => g.courseId === courseId) : prev.grades.length > 0
+  if (courseHadPriorGrades) {
+    return new Date().toISOString()
+  }
+  const baseMs = Date.now() - 12 * 86400_000 + (title ? assessmentSeqOffsetMs(title) : 0)
+  return new Date(Math.min(Date.now() - 60_000, baseMs)).toISOString()
 }
 
 /**
